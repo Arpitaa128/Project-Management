@@ -623,7 +623,7 @@ export const AdminManagementView: React.FC = () => {
       {isClientModalOpen && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
-            <h3 className="font-bold text-slate-900 text-sm mb-3">Register New Enterprise Client</h3>
+            <h3 className="font-bold text-slate-900 text-sm mb-3">Register New  Client</h3>
             {clientFormError && (
               <div className="mb-3 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />

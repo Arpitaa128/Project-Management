@@ -365,7 +365,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onSele
         </div>
       </div>
 
-      {/* Live Operations & Workforce Summary Strip */}
+      {/*  Workforce Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div
           onClick={() => onNavigate('my_projects')}
@@ -760,14 +760,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onSele
                         <span>•</span>
                         <span className="shrink-0">{act.timestamp}</span>
                       </div>
-                    </div>
+                </div>
                   </div>
                 ))}
-              </div>
+         </div>
             )}
-          </div>
-        </div>
-      </div>
+         </div>
     </div>
+      </div>
+  </div>
   );
 };

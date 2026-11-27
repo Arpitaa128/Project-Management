@@ -2,7 +2,7 @@ import { User, Client, Project, TimesheetEntry, ProjectActivity, AttendanceRecor
 
 // Mock users based on the mockups and user requirements
 // User requested: arpitapatil216@gmail.com with password @Arpita123
-// User requested: raju.more@nabitspl.com and imran.khan@nabitspl.com with same passwords
+// User requested: raju.more@nabitspl.com, raju.more@kaninfos.com, and imran.khan@nabitspl.com with admin passwords
 export const initialUsers: User[] = [
   {
     id: 'user_arpita',
@@ -21,6 +21,19 @@ export const initialUsers: User[] = [
     id: 'user_raju',
     name: 'Raju More',
     email: 'raju.more@nabitspl.com',
+    password: 'Admin456',
+    role: 'ADMIN',
+    title: 'Operations & Delivery Administrator',
+    department: 'Engineering Management',
+    avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80',
+    status: 'Active',
+    phone: '+1 (555) 310-4488',
+    joinDate: '15 Mar 2023'
+  },
+  {
+    id: 'user_raju_kaninfos',
+    name: 'Raju More',
+    email: 'raju.more@kaninfos.com',
     password: 'Admin456',
     role: 'ADMIN',
     title: 'Operations & Delivery Administrator',
