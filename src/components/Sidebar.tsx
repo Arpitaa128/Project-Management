@@ -37,11 +37,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onNavigate }) => 
       {/* Top Logo branding */}
       <div className="h-12 flex items-center gap-2.5 px-4 border-b border-slate-800/60 shrink-0">
         <div className="w-7 h-7 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold text-base shadow-md shadow-blue-500/20">
-          Q
+          D
         </div>
         <div className="flex flex-col leading-tight">
-          <span className="text-white font-bold text-base tracking-tight">QuikChex</span>
-          <span className="text-[9px] tracking-wider text-slate-400 uppercase font-semibold">HRMS</span>
+          <span className="text-white font-bold text-base tracking-tight">DevOps</span>
         </div>
       </div>
 
