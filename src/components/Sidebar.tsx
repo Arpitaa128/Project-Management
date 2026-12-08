@@ -35,12 +35,100 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onNavigate }) => 
   return (
     <aside className="w-56 bg-[#08152b] text-slate-300 flex flex-col shrink-0 min-h-screen select-none border-r border-slate-800/80">
       {/* Top Logo branding */}
-      <div className="h-12 flex items-center gap-2.5 px-4 border-b border-slate-800/60 shrink-0">
-        <div className="w-7 h-7 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold text-base shadow-md shadow-blue-500/20">
-          D
-        </div>
-        <div className="flex flex-col leading-tight">
-          <span className="text-white font-bold text-base tracking-tight">DevOps</span>
+      <div className="h-12 flex items-center px-3.5 border-b border-slate-800/60 shrink-0">
+        <div className="flex flex-col items-center justify-center">
+          <div className="relative inline-flex items-center justify-center py-0.5 px-1">
+            <svg
+              viewBox="0 0 110 110"
+              className="shrink-0 w-[38px] h-[38px] -mr-4"
+              aria-hidden="true"
+            >
+              {[
+                { deg: 61, r: 1.7 },
+                { deg: 78, r: 2.2 },
+                { deg: 95, r: 2.7 },
+                { deg: 112, r: 3.1 },
+                { deg: 129, r: 3.4 },
+                { deg: 146, r: 3.6 },
+                { deg: 163, r: 3.7 },
+                { deg: 180, r: 3.8 },
+                { deg: 197, r: 3.7 },
+                { deg: 214, r: 3.6 },
+                { deg: 231, r: 3.4 },
+                { deg: 248, r: 3.1 },
+                { deg: 265, r: 2.7 },
+                { deg: 282, r: 2.2 },
+                { deg: 299, r: 1.7 }
+              ].map(({ deg, r }) => {
+                const rad = (deg * Math.PI) / 180;
+                return (
+                  <circle
+                    key={`outer-${deg}`}
+                    cx={55 + Math.cos(rad) * 47}
+                    cy={55 + Math.sin(rad) * 47}
+                    r={r}
+                    fill="#ff334b"
+                  />
+                );
+              })}
+              {[
+                { deg: 80, r: 1.6 },
+                { deg: 100, r: 2.1 },
+                { deg: 120, r: 2.6 },
+                { deg: 140, r: 2.9 },
+                { deg: 160, r: 3.1 },
+                { deg: 180, r: 3.2 },
+                { deg: 200, r: 3.1 },
+                { deg: 220, r: 2.9 },
+                { deg: 240, r: 2.6 },
+                { deg: 260, r: 2.1 },
+                { deg: 280, r: 1.6 }
+              ].map(({ deg, r }) => {
+                const rad = (deg * Math.PI) / 180;
+                return (
+                  <circle
+                    key={`mid-${deg}`}
+                    cx={55 + Math.cos(rad) * 37}
+                    cy={55 + Math.sin(rad) * 37}
+                    r={r}
+                    fill="#ffffff"
+                  />
+                );
+              })}
+              {[
+                { deg: 105, r: 1.5 },
+                { deg: 126, r: 1.9 },
+                { deg: 148, r: 2.2 },
+                { deg: 169, r: 2.4 },
+                { deg: 191, r: 2.4 },
+                { deg: 212, r: 2.2 },
+                { deg: 234, r: 1.9 },
+                { deg: 255, r: 1.5 }
+              ].map(({ deg, r }, idx) => {
+                const rad = (deg * Math.PI) / 180;
+                return (
+                  <circle
+                    key={`inner-${deg}`}
+                    cx={55 + Math.cos(rad) * 28}
+                    cy={55 + Math.sin(rad) * 28}
+                    r={r}
+                    fill={idx >= 2 && idx <= 5 ? '#ff334b' : '#ffffff'}
+                  />
+                );
+              })}
+            </svg>
+
+            <div className="flex flex-col items-center relative z-10">
+              <div className="flex items-baseline leading-none select-none gap-1">
+                <span className="font-extrabold tracking-tight text-[17px] text-white">
+                  KAN
+                </span>
+                <span className="font-extrabold tracking-tight text-[17px] text-[#ff334b]">
+                  DevOps
+                </span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
