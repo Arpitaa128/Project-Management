@@ -23,7 +23,9 @@ MSSQL_TRUST_SERVER_CERTIFICATE = os.getenv("MSSQL_TRUST_SERVER_CERTIFICATE", "ye
 _env_jwt_secret = os.getenv("JWT_SECRET_KEY", "").strip()
 JWT_SECRET_KEY = _env_jwt_secret if _env_jwt_secret else secrets.token_urlsafe(48)
 JWT_ALGORITHM = "HS256"
-JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "480"))
+SESSION_INACTIVITY_TIMEOUT_MINUTES = max(1, int(os.getenv("SESSION_INACTIVITY_TIMEOUT_MINUTES", "15")))
+SESSION_WARNING_SECONDS = max(10, int(os.getenv("SESSION_WARNING_SECONDS", "60")))
+JWT_EXPIRE_MINUTES = max(1, int(os.getenv("JWT_EXPIRE_MINUTES", str(SESSION_INACTIVITY_TIMEOUT_MINUTES))))
 
 _raw_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
 CORS_ORIGINS = [origin.strip() for origin in _raw_origins.split(",") if origin.strip()]

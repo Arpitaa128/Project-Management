@@ -5,6 +5,7 @@ from fastapi import WebSocket
 from .database import db_cursor, fetch_all, is_identity_column, next_pk_value
 
 
+MANAGER_MODULE_PREFIX = "PM:"
 class NotificationConnectionManager:
     def __init__(self) -> None:
         self.active_connections: Dict[str, Set[WebSocket]] = {}
@@ -272,3 +273,44 @@ def get_user_notifications(user_id: str) -> List[Dict[str, Any]]:
         (uid,),
     )
     return [row_to_notification_dto(r) for r in rows]
+
+def get_manager_notifications(
+    manager_user_id: str,
+    filter_status: str = "all",
+) -> List[Dict[str, Any]]:
+    uid = _clip(str(manager_user_id), 10)
+
+    # Generate relevant deadline notifications.
+    sync_deadline_and_overdue_notifications(uid)
+
+    query = """
+        SELECT
+            NotificationID,
+            NotificationUserID,
+            Message,
+            Module,
+            ModuleURL,
+            IsRead,
+            CreatedDate
+        FROM comman.NotificationAlert
+        WHERE NotificationUserID = ?
+          AND Module LIKE ?
+          AND ISNULL(IsApplicable, 1) = 1
+    """
+
+    params: List[Any] = [uid, f"{MANAGER_MODULE_PREFIX}%"]
+
+    status = (filter_status or "all").strip().lower()
+
+    if status == "unread":
+        query += " AND ISNULL(IsRead, 0) = 0"
+    elif status == "read":
+        query += " AND ISNULL(IsRead, 0) = 1"
+
+    query += """
+        ORDER BY CreatedDate DESC, NotificationID DESC
+    """
+
+    rows = fetch_all(query, tuple(params))
+
+    return [row_to_notification_dto(row) for row in rows]

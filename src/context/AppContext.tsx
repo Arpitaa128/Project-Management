@@ -11,7 +11,8 @@ import {
   TeamMemberAssignment,
   AttendanceRecord,
   LeaveApplication,
-  AppNotification
+  AppNotification,
+  NotificationPriority
 } from '../types';
 import {
   initialUsers,
@@ -89,7 +90,13 @@ interface AppContextType {
   login: (identifier: string, password: string, rememberSession?: boolean) => Promise<LoginResult>;
   register: (data: RegisterData) => Promise<LoginResult>;
   changePassword: (userId: string, currentPass: string, newPass: string) => Promise<LoginResult>;
-  logout: () => void;
+  logout: (reason?: unknown) => void;
+  sessionExpiredMessage: string | null;
+  clearSessionExpiredMessage: () => void;
+  showSessionWarning: boolean;
+  sessionCountdownSeconds: number;
+  isRenewingSession: boolean;
+  continueSession: () => Promise<void>;
 
   // RBAC Permission flags
   canCreateProject: boolean;
@@ -136,6 +143,7 @@ interface AppContextType {
   addTask: (projectId: string, task: Omit<Task, 'id'>) => Promise<Task | void>;
   deleteTask: (projectId: string, taskId: string) => Promise<void>;
   addTaskComment: (projectId: string, taskId: string, text: string) => void;
+  reportTaskIssue: (projectId: string, taskId: string, summary: string, severity?: string) => Promise<void>;
 
   // User & Client management (Admin)
   createUser: (user: Omit<User, 'id'>) => Promise<LoginResult>;
@@ -148,6 +156,13 @@ interface AppContextType {
   updateTimesheetEntry: (id: string, updates: Partial<Omit<TimesheetEntry, 'id'>>) => void;
   deleteTimesheetEntry: (id: string) => void;
   updateTimesheetStatus: (id: string, status: TimesheetEntry['status']) => void;
+  submitTimesheetsForApproval: (entries: TimesheetEntry[], weekLabel?: string) => Promise<void>;
+  requestManagerApproval: (data: {
+    title: string;
+    description: string;
+    projectId?: string;
+    priority?: NotificationPriority;
+  }) => Promise<void>;
 
   // Attendance actions
   clockIn: () => void;
@@ -185,8 +200,30 @@ const STORAGE_KEYS = {
   LEAVES: 'quikchex_leaves_v2',
   LEGACY_AUTH: 'quikchex_auth_user_v2',
   SESSION: 'quikchex_auth_session_v3',
+  SESSION_ACTIVITY: 'quikchex_session_activity_v1',
   JIRA_META: 'quikchex_jira_issue_meta_v1'
 };
+
+const AUTH_SYNC_CHANNEL = 'quikchex_auth_sync_v1';
+const SESSION_EXPIRED_MESSAGE = 'Your session has expired due to inactivity. Please log in again.';
+const _parsedTimeoutMins = Number(import.meta.env.VITE_SESSION_TIMEOUT_MINUTES);
+const _parsedWarningSecs = Number(import.meta.env.VITE_SESSION_WARNING_SECONDS);
+const INACTIVITY_TIMEOUT_MS =
+  Number.isFinite(_parsedTimeoutMins) && _parsedTimeoutMins > 0
+    ? Math.max(60_000, _parsedTimeoutMins * 60_000)
+    : 15 * 60_000;
+const WARNING_DURATION_MS =
+  Number.isFinite(_parsedWarningSecs) && _parsedWarningSecs >= 10
+    ? Math.min(INACTIVITY_TIMEOUT_MS - 10_000, _parsedWarningSecs * 1_000)
+    : 60_000;
+const DEFAULT_WARNING_COUNTDOWN_SECONDS = Math.round(WARNING_DURATION_MS / 1000);
+
+interface StoredSessionActivity {
+  userId: string;
+  lastActivityAt: number;
+  expiresAt: number;
+  rememberSession?: boolean;
+}
 
 interface StoredJiraIssueMeta {
   isJiraIssue: true;
@@ -279,48 +316,116 @@ function normalizeBackendUser(raw: Record<string, unknown>): User {
 
 function normalizeBackendNotification(raw: Record<string, unknown>): AppNotification {
   const rawIsRead = raw.isRead ?? raw.is_read ?? raw.read ?? false;
+  const rawPriority = String(raw.priority ?? '').trim();
+  const normalizedPriority: NotificationPriority | undefined =
+    rawPriority === 'Urgent' || rawPriority === 'Important' || rawPriority === 'Normal'
+      ? rawPriority
+      : undefined;
+
   return {
     id: String(raw.id ?? raw.notification_id ?? ''),
     recipientId: String(raw.recipientId ?? raw.recipient_id ?? raw.user_id ?? raw.userId ?? ''),
     title: String(raw.title ?? 'Notification'),
     message: String(raw.message ?? raw.body ?? ''),
     eventType: String(raw.eventType ?? raw.event_type ?? raw.type ?? 'INFO'),
+    priority: normalizedPriority,
+    employeeId: raw.employeeId || raw.employee_id ? String(raw.employeeId ?? raw.employee_id) : undefined,
+    employeeName: raw.employeeName || raw.employee_name ? String(raw.employeeName ?? raw.employee_name) : undefined,
     projectId: raw.projectId || raw.project_id ? String(raw.projectId ?? raw.project_id) : undefined,
     projectName: raw.projectName || raw.project_name ? String(raw.projectName ?? raw.project_name) : undefined,
     taskId: raw.taskId || raw.task_id ? String(raw.taskId ?? raw.task_id) : undefined,
     taskName: raw.taskName || raw.task_name ? String(raw.taskName ?? raw.task_name) : undefined,
     milestoneId: raw.milestoneId || raw.milestone_id ? String(raw.milestoneId ?? raw.milestone_id) : undefined,
     milestoneName: raw.milestoneName || raw.milestone_name ? String(raw.milestoneName ?? raw.milestone_name) : undefined,
+    actionUrl: raw.actionUrl || raw.action_url ? String(raw.actionUrl ?? raw.action_url) : undefined,
+    targetView: raw.targetView || raw.target_view ? String(raw.targetView ?? raw.target_view) : undefined,
+    targetTab: raw.targetTab || raw.target_tab ? String(raw.targetTab ?? raw.target_tab) : undefined,
     isRead: Boolean(rawIsRead === true || rawIsRead === 1 || String(rawIsRead).toLowerCase() === 'true'),
     createdAt: String(raw.createdAt ?? raw.created_at ?? new Date().toISOString())
   };
+}
+
+function clearSessionActivity() {
+  localStorage.removeItem(STORAGE_KEYS.SESSION_ACTIVITY);
+}
+
+function readSessionActivity(): StoredSessionActivity | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.SESSION_ACTIVITY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSessionActivity>;
+    if (
+      typeof parsed?.userId === 'string' &&
+      typeof parsed?.lastActivityAt === 'number' &&
+      typeof parsed?.expiresAt === 'number'
+    ) {
+      return {
+        userId: parsed.userId,
+        lastActivityAt: parsed.lastActivityAt,
+        expiresAt: parsed.expiresAt,
+        rememberSession: parsed.rememberSession
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionActivity(
+  userId: string,
+  lastActivityAt: number,
+  expiresAt: number,
+  rememberSession = true
+) {
+  try {
+    localStorage.setItem(
+      STORAGE_KEYS.SESSION_ACTIVITY,
+      JSON.stringify({ userId, lastActivityAt, expiresAt, rememberSession })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 function clearStoredSession() {
   localStorage.removeItem(STORAGE_KEYS.LEGACY_AUTH);
   localStorage.removeItem(STORAGE_KEYS.SESSION);
   sessionStorage.removeItem(STORAGE_KEYS.SESSION);
+  clearSessionActivity();
 }
 
 function saveSessionRef(userId: string, rememberSession: boolean) {
   clearStoredSession();
-  const payload = JSON.stringify({ userId, issuedAt: Date.now() });
+  const now = Date.now();
+  const payload = JSON.stringify({ userId, issuedAt: now });
   if (rememberSession) {
     localStorage.setItem(STORAGE_KEYS.SESSION, payload);
   } else {
     sessionStorage.setItem(STORAGE_KEYS.SESSION, payload);
   }
+  writeSessionActivity(userId, now, now + INACTIVITY_TIMEOUT_MS, rememberSession);
 }
 
-function readSessionUserId(): string | null {
+function readSessionRef(): { userId: string; issuedAt: number } | null {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEYS.SESSION) || localStorage.getItem(STORAGE_KEYS.SESSION);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return typeof parsed?.userId === 'string' ? parsed.userId : null;
+    if (typeof parsed?.userId === 'string') {
+      return {
+        userId: parsed.userId,
+        issuedAt: typeof parsed?.issuedAt === 'number' ? parsed.issuedAt : Date.now()
+      };
+    }
+    return null;
   } catch {
     return null;
   }
+}
+
+function readSessionUserId(): string | null {
+  return readSessionRef()?.userId ?? null;
 }
 
 function safeReadStorage<T>(key: string, fallback: T): T {
@@ -463,7 +568,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     API_BASE_URL ? [] : safeReadStorage<LeaveApplication[]>(STORAGE_KEYS.LEAVES, initialLeaves)
   );
 
-  // Always start unauthenticated unless a valid active session is verified
+  // Session timeout & cross-tab synchronization state
+  const [sessionExpiredMessage, setSessionExpiredMessage] = useState<string | null>(() => {
+    if (API_BASE_URL) return null;
+    const ref = readSessionRef();
+    if (!ref) return null;
+    const activity = readSessionActivity();
+    const expiresAt =
+      activity && activity.userId === ref.userId
+        ? activity.expiresAt
+        : ref.issuedAt + INACTIVITY_TIMEOUT_MS;
+    return Date.now() >= expiresAt ? SESSION_EXPIRED_MESSAGE : null;
+  });
+  const [showSessionWarning, setShowSessionWarning] = useState<boolean>(false);
+  const [sessionCountdownSeconds, setSessionCountdownSeconds] = useState<number>(
+    DEFAULT_WARNING_COUNTDOWN_SECONDS
+  );
+  const [isRenewingSession, setIsRenewingSession] = useState<boolean>(false);
+
+  const expiresAtRef = React.useRef<number>(0);
+  const lastActivityWriteRef = React.useRef<number>(0);
+  const lastBackendRenewRef = React.useRef<number>(Date.now());
+  const isBackgroundRenewingRef = React.useRef<boolean>(false);
+  const showWarningRef = React.useRef<boolean>(false);
+  const rememberSessionRef = React.useRef<boolean>(true);
+  const broadcastChannelRef = React.useRef<BroadcastChannel | null>(null);
+
+  // Always start unauthenticated unless a valid non-expired active session is verified
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(() => Boolean(API_BASE_URL));
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     // Clean up any legacy raw user storage containing sensitive fields
@@ -471,15 +602,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (API_BASE_URL) {
       return null;
     }
-    const sessionUserId = readSessionUserId();
-    if (!sessionUserId) return null;
-    const matched = users.find(u => u.id === sessionUserId && u.status === 'Active');
+    const ref = readSessionRef();
+    if (!ref) return null;
+    const activity = readSessionActivity();
+    const expiresAt =
+      activity && activity.userId === ref.userId
+        ? activity.expiresAt
+        : ref.issuedAt + INACTIVITY_TIMEOUT_MS;
+    if (Date.now() >= expiresAt) {
+      clearStoredSession();
+      return null;
+    }
+    const matched = users.find(u => u.id === ref.userId && u.status === 'Active');
     if (!matched) {
       clearStoredSession();
       return null;
     }
+    expiresAtRef.current = expiresAt;
+    rememberSessionRef.current = activity?.rememberSession ?? true;
+    if (!activity) {
+      writeSessionActivity(matched.id, ref.issuedAt, expiresAt, true);
+    }
     return sanitizeUser(matched);
   });
+
+  const currentUserRef = React.useRef<User | null>(currentUser);
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  const clearSessionExpiredMessage = useCallback(() => {
+    setSessionExpiredMessage(null);
+  }, []);
 
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(() =>
     API_BASE_URL ? null : 'proj_qlik'
@@ -491,12 +645,70 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isNotificationsLoading, setIsNotificationsLoading] = useState<boolean>(false);
   const [notificationError, setNotificationError] = useState<string | null>(null);
 
+  const postAuthSync = useCallback((message: Record<string, unknown>) => {
+    try {
+      broadcastChannelRef.current?.postMessage(message);
+    } catch {
+      // Ignore BroadcastChannel errors
+    }
+  }, []);
+
+  const performLogout = useCallback(
+    (reason: 'manual' | 'inactivity' = 'manual', shouldBroadcast = true) => {
+      if (API_BASE_URL && currentUserRef.current) {
+        const headers: Record<string, string> = {};
+        if (accessTokenRef.current) {
+          headers.Authorization = `Bearer ${accessTokenRef.current}`;
+        }
+        fetch(`${API_BASE_URL}/api/auth/logout`, {
+          method: 'POST',
+          headers,
+          credentials: 'include'
+        }).catch(() => {});
+      }
+      accessTokenRef.current = null;
+      expiresAtRef.current = 0;
+      showWarningRef.current = false;
+      currentUserRef.current = null;
+      clearStoredSession();
+      setShowSessionWarning(false);
+      setSessionCountdownSeconds(DEFAULT_WARNING_COUNTDOWN_SECONDS);
+      setIsRenewingSession(false);
+      setSelectedProjectId(null);
+      setCurrentTab('Overview');
+      setNotifications([]);
+      setNotificationError(null);
+      setDashboardMetrics(null);
+      setSessionExpiredMessage(reason === 'inactivity' ? SESSION_EXPIRED_MESSAGE : null);
+      setCurrentUser(null);
+      if (shouldBroadcast) {
+        postAuthSync({ type: 'LOGOUT', reason });
+      }
+    },
+    [postAuthSync]
+  );
+
   // Verify backend session on mount / refresh when FastAPI API base URL is configured
   useEffect(() => {
     if (!API_BASE_URL) return;
     let active = true;
 
     const restoreBackendSession = async () => {
+      const savedActivity = readSessionActivity();
+      if (savedActivity && Date.now() >= savedActivity.expiresAt) {
+        fetch(`${API_BASE_URL}/api/auth/logout`, {
+          method: 'POST',
+          credentials: 'include'
+        }).catch(() => {});
+        clearStoredSession();
+        if (active) {
+          setSessionExpiredMessage(SESSION_EXPIRED_MESSAGE);
+          setCurrentUser(null);
+          setIsAuthLoading(false);
+        }
+        return;
+      }
+
       try {
         const headers: Record<string, string> = {};
         if (accessTokenRef.current) {
@@ -508,8 +720,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           credentials: 'include'
         });
         if (!response.ok) {
+          clearStoredSession();
           if (active) {
-            clearStoredSession();
+            if (savedActivity && response.status === 401) {
+              setSessionExpiredMessage(SESSION_EXPIRED_MESSAGE);
+            }
             setCurrentUser(null);
           }
           return;
@@ -517,7 +732,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const data = await response.json();
         const rawUser = (data?.user ?? data) as Record<string, unknown>;
         if (active && rawUser && (rawUser.id || rawUser.email)) {
-          setCurrentUser(sanitizeUser(normalizeBackendUser(rawUser)));
+          const restoredUser = sanitizeUser(normalizeBackendUser(rawUser));
+          const now = Date.now();
+          const serverExpiresAt =
+            typeof data?.session?.expiresAt === 'number'
+              ? data.session.expiresAt
+              : now + INACTIVITY_TIMEOUT_MS;
+          const canonicalExpiresAt =
+            savedActivity && savedActivity.userId === restoredUser.id
+              ? Math.min(serverExpiresAt, savedActivity.expiresAt)
+              : serverExpiresAt;
+          if (now >= canonicalExpiresAt) {
+            clearStoredSession();
+            setSessionExpiredMessage(SESSION_EXPIRED_MESSAGE);
+            setCurrentUser(null);
+            return;
+          }
+          const lastActivityAt =
+            savedActivity && savedActivity.userId === restoredUser.id
+              ? savedActivity.lastActivityAt
+              : canonicalExpiresAt - INACTIVITY_TIMEOUT_MS;
+          expiresAtRef.current = canonicalExpiresAt;
+          rememberSessionRef.current = savedActivity?.rememberSession ?? true;
+          writeSessionActivity(
+            restoredUser.id,
+            lastActivityAt,
+            canonicalExpiresAt,
+            rememberSessionRef.current
+          );
+          setCurrentUser(restoredUser);
         }
       } catch {
         if (active) {
@@ -547,6 +790,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return headers;
   }, []);
 
+  const apiFetch = useCallback(
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const response = await fetch(input, init);
+      if (response.status === 401 && currentUserRef.current) {
+        performLogout('inactivity');
+      }
+      return response;
+    },
+    [performLogout]
+  );
+
   // Load employees, clients, projects, and dashboard summary from FastAPI / SQL Server
   const refreshWorkspaceData = useCallback(async () => {
     if (!API_BASE_URL || !currentUser) return;
@@ -557,7 +811,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       for (const endpoint of ['/api/employees', '/api/users']) {
         try {
-          const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+          const response = await apiFetch(`${API_BASE_URL}${endpoint}`, {
             method: 'GET',
             headers,
             credentials: 'include'
@@ -575,9 +829,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       const [clientRes, projRes, dashRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/api/clients`, { method: 'GET', headers, credentials: 'include' }),
-        fetch(`${API_BASE_URL}/api/projects`, { method: 'GET', headers, credentials: 'include' }),
-        fetch(`${API_BASE_URL}/api/dashboard`, { method: 'GET', headers, credentials: 'include' })
+        apiFetch(`${API_BASE_URL}/api/clients`, { method: 'GET', headers, credentials: 'include' }),
+        apiFetch(`${API_BASE_URL}/api/projects`, { method: 'GET', headers, credentials: 'include' }),
+        apiFetch(`${API_BASE_URL}/api/dashboard`, { method: 'GET', headers, credentials: 'include' })
       ]);
 
       if (clientRes.ok) {
@@ -632,6 +886,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [currentUser?.id, refreshWorkspaceData]);
 
   // Fetch notifications exclusively from backend for the logged-in user
+  // Manager role uses dedicated /api/manager/notifications; Admin/Employee endpoints remain untouched
+  const notificationEndpointBase =
+    currentUser?.role === 'PROJECT_MANAGER' ? '/api/manager/notifications' : '/api/notifications';
+
   const refreshNotifications = useCallback(async () => {
     if (!API_BASE_URL || !currentUser) {
       setNotifications([]);
@@ -645,7 +903,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (accessTokenRef.current) {
         headers.Authorization = `Bearer ${accessTokenRef.current}`;
       }
-      const response = await fetch(`${API_BASE_URL}/api/notifications`, {
+      const response = await apiFetch(`${API_BASE_URL}${notificationEndpointBase}`, {
         method: 'GET',
         headers,
         credentials: 'include'
@@ -670,9 +928,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       setIsNotificationsLoading(false);
     }
-  }, [currentUser?.id]);
+  }, [currentUser?.id, notificationEndpointBase]);
 
-  // Real-time notifications via WebSocket (when supported) with automatic polling fallback
+  // Real-time notifications via WebSocket (with reconnect + keepalive) and polling fallback
   useEffect(() => {
     if (!API_BASE_URL || !currentUser) {
       setNotifications([]);
@@ -682,35 +940,67 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     refreshNotifications();
 
+    let disposed = false;
     let ws: WebSocket | null = null;
-    try {
-      const wsBase = API_BASE_URL.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
-      ws = new WebSocket(`${wsBase}/ws/notifications`);
-      ws.onopen = () => {
-        if (accessTokenRef.current && ws?.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'auth', token: accessTokenRef.current }));
-        }
-      };
-      ws.onmessage = event => {
-        try {
-          const parsed = JSON.parse(event.data) as Record<string, unknown>;
-          const rawItem = (parsed?.notification ?? parsed?.data ?? parsed) as Record<string, unknown>;
-          if (!rawItem || (!rawItem.id && !rawItem.notification_id)) return;
-          const incoming = normalizeBackendNotification(rawItem);
-          if (incoming.recipientId && incoming.recipientId !== currentUser.id) return;
-          setNotifications(prev => {
-            if (prev.some(existing => existing.id === incoming.id)) {
-              return prev.map(existing => (existing.id === incoming.id ? incoming : existing));
+    let reconnectTimer: number | null = null;
+    let pingTimer: number | null = null;
+    let reconnectAttempt = 0;
+
+    const connectWebSocket = () => {
+      if (disposed) return;
+      try {
+        const wsBase = API_BASE_URL.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+        ws = new WebSocket(`${wsBase}/ws/notifications`);
+        ws.onopen = () => {
+          reconnectAttempt = 0;
+          if (ws?.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'auth', token: accessTokenRef.current || '' }));
+          }
+          if (pingTimer) window.clearInterval(pingTimer);
+          pingTimer = window.setInterval(() => {
+            if (ws?.readyState === WebSocket.OPEN) {
+              ws.send('ping');
             }
-            return [incoming, ...prev];
-          });
-        } catch {
-          // Ignore malformed keepalive frames
-        }
-      };
-    } catch {
-      // Fallback to polling when WebSocket is unavailable
-    }
+          }, 25000);
+        };
+        ws.onmessage = event => {
+          try {
+            const parsed = JSON.parse(event.data) as Record<string, unknown>;
+            if (parsed?.type === 'pong') return;
+            const rawItem = (parsed?.notification ?? parsed?.data ?? parsed) as Record<string, unknown>;
+            if (!rawItem || (!rawItem.id && !rawItem.notification_id)) return;
+            const incoming = normalizeBackendNotification(rawItem);
+            if (incoming.recipientId && incoming.recipientId !== currentUser.id) return;
+            if (currentUser.role === 'PROJECT_MANAGER' && !incoming.priority && !incoming.targetView) {
+              return;
+            }
+            setNotifications(prev => {
+              if (prev.some(existing => existing.id === incoming.id)) {
+                return prev.map(existing => (existing.id === incoming.id ? incoming : existing));
+              }
+              return [incoming, ...prev];
+            });
+          } catch {
+            // Ignore malformed keepalive frames
+          }
+        };
+        ws.onclose = () => {
+          if (pingTimer) {
+            window.clearInterval(pingTimer);
+            pingTimer = null;
+          }
+          if (!disposed) {
+            const delay = Math.min(10000, 1500 * Math.pow(1.5, reconnectAttempt));
+            reconnectAttempt += 1;
+            reconnectTimer = window.setTimeout(connectWebSocket, delay);
+          }
+        };
+      } catch {
+        // Fallback to polling when WebSocket is unavailable
+      }
+    };
+
+    connectWebSocket();
 
     const pollInterval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -719,12 +1009,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 30000);
 
     return () => {
+      disposed = true;
       window.clearInterval(pollInterval);
+      if (pingTimer) window.clearInterval(pingTimer);
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
         ws.close();
       }
     };
-  }, [currentUser?.id, refreshNotifications]);
+  }, [currentUser?.id, currentUser?.role, refreshNotifications]);
 
   // Persistence effects (standalone browser mode only — never write backend records to localStorage)
   useEffect(() => {
@@ -851,6 +1144,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
 
         const authenticatedUser = sanitizeUser(normalizeBackendUser(rawUser));
+        const now = Date.now();
+        const expiresAt =
+          typeof data?.session?.expiresAt === 'number'
+            ? data.session.expiresAt
+            : now + INACTIVITY_TIMEOUT_MS;
+        rememberSessionRef.current = rememberSession;
+        expiresAtRef.current = expiresAt;
+        lastBackendRenewRef.current = now;
+        showWarningRef.current = false;
+        setShowSessionWarning(false);
+        setSessionExpiredMessage(null);
+        writeSessionActivity(authenticatedUser.id, now, expiresAt, rememberSession);
+        postAuthSync({
+          type: 'LOGIN',
+          userId: authenticatedUser.id,
+          lastActivityAt: now,
+          expiresAt
+        });
         setCurrentUser(authenticatedUser);
         return { success: true, user: authenticatedUser };
       } catch {
@@ -887,7 +1198,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const safeUser = sanitizeUser(matchedUser);
+    const now = Date.now();
+    const expiresAt = now + INACTIVITY_TIMEOUT_MS;
+    rememberSessionRef.current = rememberSession;
+    expiresAtRef.current = expiresAt;
+    showWarningRef.current = false;
+    setShowSessionWarning(false);
+    setSessionExpiredMessage(null);
     saveSessionRef(safeUser.id, rememberSession);
+    postAuthSync({
+      type: 'LOGIN',
+      userId: safeUser.id,
+      lastActivityAt: now,
+      expiresAt
+    });
     setCurrentUser(safeUser);
     return { success: true, user: safeUser };
   };
@@ -921,6 +1245,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         const rawUser = (payload?.user ?? payload) as Record<string, unknown>;
         const authenticatedUser = sanitizeUser(normalizeBackendUser(rawUser));
+        const now = Date.now();
+        const expiresAt =
+          typeof payload?.session?.expiresAt === 'number'
+            ? payload.session.expiresAt
+            : now + INACTIVITY_TIMEOUT_MS;
+        rememberSessionRef.current = true;
+        expiresAtRef.current = expiresAt;
+        lastBackendRenewRef.current = now;
+        showWarningRef.current = false;
+        setShowSessionWarning(false);
+        setSessionExpiredMessage(null);
+        writeSessionActivity(authenticatedUser.id, now, expiresAt, true);
         setCurrentUser(authenticatedUser);
         return { success: true, user: authenticatedUser };
       } catch {
@@ -960,6 +1296,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const safeUser = sanitizeUser(newUser);
+    const now = Date.now();
+    rememberSessionRef.current = true;
+    expiresAtRef.current = now + INACTIVITY_TIMEOUT_MS;
+    showWarningRef.current = false;
+    setShowSessionWarning(false);
+    setSessionExpiredMessage(null);
     setUsers(prev => [newUser, ...prev]);
     saveSessionRef(safeUser.id, true);
     setCurrentUser(safeUser);
@@ -1025,26 +1367,269 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { success: true };
   };
 
-  const logout = () => {
-    if (API_BASE_URL) {
-      const headers: Record<string, string> = {};
-      if (accessTokenRef.current) {
-        headers.Authorization = `Bearer ${accessTokenRef.current}`;
-      }
-      fetch(`${API_BASE_URL}/api/auth/logout`, {
+  const renewBackendSessionSilently = useCallback(async () => {
+    if (!API_BASE_URL || !currentUserRef.current || isBackgroundRenewingRef.current) return;
+    isBackgroundRenewingRef.current = true;
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/auth/session/renew`, {
         method: 'POST',
-        headers,
-        credentials: 'include'
-      }).catch(() => {});
+        headers: buildAuthHeaders(true),
+        credentials: 'include',
+        body: JSON.stringify({ remember_me: rememberSessionRef.current })
+      });
+      if (!response.ok) {
+        if (response.status === 401) {
+          performLogout('inactivity');
+        }
+        return;
+      }
+      const data = await response.json().catch(() => ({}));
+      if (typeof data?.access_token === 'string' && data.access_token) {
+        accessTokenRef.current = data.access_token;
+      }
+      const now = Date.now();
+      lastBackendRenewRef.current = now;
+      if (typeof data?.session?.expiresAt === 'number') {
+        expiresAtRef.current = data.session.expiresAt;
+        if (currentUserRef.current) {
+          writeSessionActivity(
+            currentUserRef.current.id,
+            now,
+            data.session.expiresAt,
+            rememberSessionRef.current
+          );
+        }
+      }
+    } catch {
+      // Transient network hiccup should not interrupt active typing
+    } finally {
+      isBackgroundRenewingRef.current = false;
     }
-    accessTokenRef.current = null;
-    clearStoredSession();
-    setSelectedProjectId(null);
-    setCurrentTab('Overview');
-    setNotifications([]);
-    setNotificationError(null);
-    setCurrentUser(null);
-  };
+  }, [buildAuthHeaders, performLogout]);
+
+  const continueSession = useCallback(async () => {
+    const activeUser = currentUserRef.current;
+    if (!activeUser) return;
+
+    setIsRenewingSession(true);
+    try {
+      let nextExpiresAt = Date.now() + INACTIVITY_TIMEOUT_MS;
+
+      if (API_BASE_URL) {
+        const response = await fetch(`${API_BASE_URL}/api/auth/session/renew`, {
+          method: 'POST',
+          headers: buildAuthHeaders(true),
+          credentials: 'include',
+          body: JSON.stringify({ remember_me: rememberSessionRef.current })
+        });
+        if (!response.ok) {
+          performLogout('inactivity');
+          return;
+        }
+        const data = await response.json().catch(() => ({}));
+        if (typeof data?.access_token === 'string' && data.access_token) {
+          accessTokenRef.current = data.access_token;
+        }
+        if (data?.user && (data.user.id || data.user.email)) {
+          setCurrentUser(sanitizeUser(normalizeBackendUser(data.user as Record<string, unknown>)));
+        }
+        if (typeof data?.session?.expiresAt === 'number') {
+          nextExpiresAt = data.session.expiresAt;
+        }
+      } else {
+        const ref = readSessionRef();
+        const storedActivity = readSessionActivity();
+        const canonicalExpiry = storedActivity?.expiresAt ?? expiresAtRef.current;
+        if (!ref || ref.userId !== activeUser.id || (canonicalExpiry > 0 && Date.now() >= canonicalExpiry)) {
+          performLogout('inactivity');
+          return;
+        }
+      }
+
+      const now = Date.now();
+      expiresAtRef.current = nextExpiresAt;
+      lastBackendRenewRef.current = now;
+      lastActivityWriteRef.current = now;
+      showWarningRef.current = false;
+      setShowSessionWarning(false);
+      setSessionCountdownSeconds(DEFAULT_WARNING_COUNTDOWN_SECONDS);
+      writeSessionActivity(activeUser.id, now, nextExpiresAt, rememberSessionRef.current);
+      postAuthSync({
+        type: 'RENEW',
+        userId: activeUser.id,
+        lastActivityAt: now,
+        expiresAt: nextExpiresAt
+      });
+    } catch {
+      performLogout('inactivity');
+    } finally {
+      setIsRenewingSession(false);
+    }
+  }, [buildAuthHeaders, performLogout, postAuthSync]);
+
+  // Automatic inactivity detection, 60-second warning countdown, and cross-tab session sync
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const uid = currentUser.id;
+    const stored = readSessionActivity();
+    if (stored && stored.userId === uid) {
+      if (Date.now() >= stored.expiresAt) {
+        performLogout('inactivity');
+        return;
+      }
+      expiresAtRef.current = stored.expiresAt;
+    } else if (!expiresAtRef.current || expiresAtRef.current <= Date.now()) {
+      const now = Date.now();
+      expiresAtRef.current = now + INACTIVITY_TIMEOUT_MS;
+      writeSessionActivity(uid, now, expiresAtRef.current, rememberSessionRef.current);
+    }
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel(AUTH_SYNC_CHANNEL);
+        broadcastChannelRef.current = channel;
+        channel.onmessage = (event: MessageEvent) => {
+          const msg = event.data as Record<string, unknown> | undefined;
+          if (!msg || typeof msg.type !== 'string') return;
+          if (msg.type === 'LOGOUT') {
+            const reason = msg.reason === 'inactivity' ? 'inactivity' : 'manual';
+            performLogout(reason, false);
+          } else if (msg.type === 'RENEW' && msg.userId === uid && typeof msg.expiresAt === 'number') {
+            expiresAtRef.current = msg.expiresAt;
+            showWarningRef.current = false;
+            setShowSessionWarning(false);
+            setSessionCountdownSeconds(DEFAULT_WARNING_COUNTDOWN_SECONDS);
+          } else if (msg.type === 'ACTIVITY' && msg.userId === uid && typeof msg.expiresAt === 'number') {
+            if (!showWarningRef.current && msg.expiresAt > expiresAtRef.current) {
+              expiresAtRef.current = msg.expiresAt;
+            }
+          }
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    const handleCrossTabStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEYS.SESSION_ACTIVITY) {
+        if (!event.newValue) {
+          if (currentUserRef.current) {
+            performLogout('manual', false);
+          }
+          return;
+        }
+        try {
+          const parsed = JSON.parse(event.newValue) as Partial<StoredSessionActivity>;
+          if (parsed?.userId === uid && typeof parsed.expiresAt === 'number') {
+            if (Date.now() >= parsed.expiresAt) {
+              performLogout('inactivity', false);
+            } else if (parsed.expiresAt > expiresAtRef.current) {
+              expiresAtRef.current = parsed.expiresAt;
+              if (parsed.expiresAt - Date.now() > WARNING_DURATION_MS && showWarningRef.current) {
+                showWarningRef.current = false;
+                setShowSessionWarning(false);
+                setSessionCountdownSeconds(DEFAULT_WARNING_COUNTDOWN_SECONDS);
+              }
+            }
+          }
+        } catch {
+          // Ignore malformed activity updates
+        }
+      } else if (event.key === STORAGE_KEYS.SESSION && !event.newValue && currentUserRef.current && !API_BASE_URL) {
+        performLogout('manual', false);
+      }
+    };
+
+    const recordUserActivity = () => {
+      // Do not dismiss the 60s expiry warning on passive mouse/keyboard events; user must click Continue Session
+      if (showWarningRef.current || !currentUserRef.current) return;
+      const now = Date.now();
+      if (now - lastActivityWriteRef.current < 1000) return;
+
+      lastActivityWriteRef.current = now;
+      const nextExpiresAt = now + INACTIVITY_TIMEOUT_MS;
+      expiresAtRef.current = nextExpiresAt;
+      writeSessionActivity(uid, now, nextExpiresAt, rememberSessionRef.current);
+      postAuthSync({
+        type: 'ACTIVITY',
+        userId: uid,
+        lastActivityAt: now,
+        expiresAt: nextExpiresAt
+      });
+
+      if (API_BASE_URL && now - lastBackendRenewRef.current >= 4 * 60_000) {
+        renewBackendSessionSilently();
+      }
+    };
+
+    const evaluateSessionTimeout = () => {
+      if (!currentUserRef.current) return;
+      const storedCanonical = readSessionActivity();
+      if (
+        storedCanonical &&
+        storedCanonical.userId === uid &&
+        storedCanonical.expiresAt > expiresAtRef.current
+      ) {
+        expiresAtRef.current = storedCanonical.expiresAt;
+      }
+
+      const remainingMs = expiresAtRef.current - Date.now();
+      if (remainingMs <= 0) {
+        performLogout('inactivity');
+        return;
+      }
+
+      if (remainingMs <= WARNING_DURATION_MS) {
+        if (!showWarningRef.current) {
+          showWarningRef.current = true;
+          setShowSessionWarning(true);
+        }
+        setSessionCountdownSeconds(Math.max(1, Math.ceil(remainingMs / 1000)));
+      } else if (showWarningRef.current) {
+        showWarningRef.current = false;
+        setShowSessionWarning(false);
+        setSessionCountdownSeconds(DEFAULT_WARNING_COUNTDOWN_SECONDS);
+      }
+    };
+
+    const activityEvents: Array<keyof WindowEventMap> = [
+      'mousemove',
+      'mousedown',
+      'keydown',
+      'click',
+      'touchstart',
+      'scroll'
+    ];
+
+    activityEvents.forEach(evt => window.addEventListener(evt, recordUserActivity, { passive: true }));
+    window.addEventListener('storage', handleCrossTabStorage);
+    document.addEventListener('visibilitychange', evaluateSessionTimeout);
+
+    evaluateSessionTimeout();
+    const intervalId = window.setInterval(evaluateSessionTimeout, 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      activityEvents.forEach(evt => window.removeEventListener(evt, recordUserActivity));
+      window.removeEventListener('storage', handleCrossTabStorage);
+      document.removeEventListener('visibilitychange', evaluateSessionTimeout);
+      if (channel) {
+        channel.close();
+        if (broadcastChannelRef.current === channel) {
+          broadcastChannelRef.current = null;
+        }
+      }
+    };
+  }, [currentUser?.id, performLogout, postAuthSync, renewBackendSessionSilently]);
+
+  const logout = useCallback(
+    (reason?: unknown) => {
+      performLogout(reason === 'inactivity' ? 'inactivity' : 'manual', true);
+    },
+    [performLogout]
+  );
 
   const unreadNotificationCount = notifications.filter(n => !n.isRead).length;
 
@@ -1054,11 +1639,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (accessTokenRef.current) {
       headers.Authorization = `Bearer ${accessTokenRef.current}`;
     }
-    const response = await fetch(`${API_BASE_URL}/api/notifications/${encodeURIComponent(id)}/read`, {
-      method: 'PATCH',
-      headers,
-      credentials: 'include'
-    });
+    const response = await apiFetch(
+      `${API_BASE_URL}${notificationEndpointBase}/${encodeURIComponent(id)}/read`,
+      {
+        method: 'PATCH',
+        headers,
+        credentials: 'include'
+      }
+    );
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
       setNotificationError(payload?.detail || payload?.message || 'Failed to mark notification as read.');
@@ -1073,7 +1661,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (accessTokenRef.current) {
       headers.Authorization = `Bearer ${accessTokenRef.current}`;
     }
-    const response = await fetch(`${API_BASE_URL}/api/notifications/read-all`, {
+    const response = await apiFetch(`${API_BASE_URL}${notificationEndpointBase}/read-all`, {
       method: 'PATCH',
       headers,
       credentials: 'include'
@@ -1092,11 +1680,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (accessTokenRef.current) {
       headers.Authorization = `Bearer ${accessTokenRef.current}`;
     }
-    const response = await fetch(`${API_BASE_URL}/api/notifications/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers,
-      credentials: 'include'
-    });
+    const response = await apiFetch(
+      `${API_BASE_URL}${notificationEndpointBase}/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        headers,
+        credentials: 'include'
+      }
+    );
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
       setNotificationError(payload?.detail || payload?.message || 'Failed to delete notification.');
@@ -1192,8 +1783,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             p.tasks
               .filter(
                 t =>
-                  t.name.toLowerCase().includes(lower) ||
-                  t.assignedToName.toLowerCase().includes(lower)
+                  (role !== 'EMPLOYEE' || t.assignedToId === currentUser?.id) &&
+                  (t.name.toLowerCase().includes(lower) ||
+                    t.assignedToName.toLowerCase().includes(lower))
               )
               .map(t => ({
                 id: t.id,
@@ -1239,6 +1831,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Project operations
   const createProject = async (projectData: Omit<Project, 'id'> & { id?: string }): Promise<Project> => {
+    if (!currentUser || currentUser.role !== 'ADMIN') {
+      throw new Error('Access denied: Only administrators can create projects.');
+    }
     let resolvedProjectId = projectData.id || `proj_${Date.now()}`;
     let resolvedTeamMembers = projectData.teamMembers || [];
     let resolvedMilestones = projectData.milestones || [];
@@ -1311,6 +1906,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateProject = async (id: string, updates: Partial<Project>) => {
+    if (!currentUser || currentUser.role === 'EMPLOYEE') {
+      throw new Error('Access denied: Employees do not have permission to edit projects.');
+    }
     if (API_BASE_URL) {
       const response = await fetch(`${API_BASE_URL}/api/projects/${encodeURIComponent(id)}`, {
         method: 'PATCH',
@@ -1353,6 +1951,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteProject = async (id: string) => {
+    if (!currentUser || currentUser.role !== 'ADMIN') {
+      throw new Error('Access denied: Only administrators can delete projects.');
+    }
     if (API_BASE_URL) {
       const response = await fetch(`${API_BASE_URL}/api/projects/${encodeURIComponent(id)}`, {
         method: 'DELETE',
@@ -1378,6 +1979,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Team Management operations
   const addProjectMember = async (projectId: string, member: TeamMemberAssignment) => {
+    if (!currentUser || currentUser.role === 'EMPLOYEE') {
+      throw new Error('Access denied: Employees do not have permission to manage project team members.');
+    }
     if (API_BASE_URL) {
       const response = await fetch(`${API_BASE_URL}/api/projects/${encodeURIComponent(projectId)}/team`, {
         method: 'POST',
@@ -1419,6 +2023,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     employeeId: string,
     updates: { role?: string; allocationPercentage?: number }
   ) => {
+    if (!currentUser || currentUser.role === 'EMPLOYEE') {
+      throw new Error('Access denied: Employees do not have permission to manage project team members.');
+    }
     if (API_BASE_URL) {
       const response = await fetch(
         `${API_BASE_URL}/api/projects/${encodeURIComponent(projectId)}/team/${encodeURIComponent(employeeId)}`,
@@ -1462,6 +2069,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const removeProjectMember = async (projectId: string, employeeId: string) => {
+    if (!currentUser || currentUser.role === 'EMPLOYEE') {
+      throw new Error('Access denied: Employees do not have permission to manage project team members.');
+    }
     if (API_BASE_URL) {
       const response = await fetch(
         `${API_BASE_URL}/api/projects/${encodeURIComponent(projectId)}/team/${encodeURIComponent(employeeId)}`,
@@ -1514,6 +2124,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ownerName?: string;
     }
   ) => {
+    if (!currentUser || currentUser.role === 'EMPLOYEE') {
+      throw new Error('Access denied: Employees do not have permission to create milestones.');
+    }
     if (API_BASE_URL) {
       const response = await fetch(
         `${API_BASE_URL}/api/projects/${encodeURIComponent(projectId)}/milestones`,
@@ -1566,6 +2179,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     milestoneId: string,
     updates: Partial<Milestone>
   ) => {
+    if (!currentUser || currentUser.role === 'EMPLOYEE') {
+      throw new Error('Access denied: Employees do not have permission to edit milestones.');
+    }
     if (API_BASE_URL) {
       const response = await fetch(
         `${API_BASE_URL}/api/milestones/${encodeURIComponent(milestoneId)}`,
@@ -1606,6 +2222,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteMilestone = async (projectId: string, milestoneId: string) => {
+    if (!currentUser || currentUser.role === 'EMPLOYEE') {
+      throw new Error('Access denied: Employees do not have permission to delete milestones.');
+    }
     if (API_BASE_URL) {
       const response = await fetch(
         `${API_BASE_URL}/api/milestones/${encodeURIComponent(milestoneId)}`,
@@ -1648,6 +2267,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Task operations
   const updateTask = async (projectId: string, taskId: string, updates: Partial<Task>) => {
+    if (!currentUser || currentUser.role === 'EMPLOYEE') {
+      throw new Error('Access denied: Employees do not have permission to edit tasks.');
+    }
     if (API_BASE_URL) {
       const response = await fetch(`${API_BASE_URL}/api/tasks/${encodeURIComponent(taskId)}`, {
         method: 'PATCH',
@@ -1726,6 +2348,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     newStatus: Task['status'],
     progress?: number
   ) => {
+    if (!currentUser || currentUser.role === 'EMPLOYEE') {
+      throw new Error('Access denied: Employees do not have permission to edit task status.');
+    }
     if (API_BASE_URL) {
       await updateTask(projectId, taskId, { status: newStatus });
       return;
@@ -1773,6 +2398,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addTask = async (projectId: string, taskData: Omit<Task, 'id'>): Promise<Task | void> => {
+    if (!currentUser || currentUser.role === 'EMPLOYEE') {
+      throw new Error('Access denied: Employees do not have permission to create tasks.');
+    }
     if (API_BASE_URL) {
       const existingTaskIds = new Set(
         (projects.find(p => p.id === projectId)?.tasks || []).map(t => t.id)
@@ -1872,6 +2500,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteTask = async (projectId: string, taskId: string) => {
+    if (!currentUser || currentUser.role === 'EMPLOYEE') {
+      throw new Error('Access denied: Employees do not have permission to delete tasks.');
+    }
     if (API_BASE_URL) {
       const response = await fetch(`${API_BASE_URL}/api/tasks/${encodeURIComponent(taskId)}`, {
         method: 'DELETE',
@@ -1905,7 +2536,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addTaskComment = (projectId: string, taskId: string, text: string) => {
     if (!currentUser || !text.trim()) return;
+    if (currentUser.role === 'EMPLOYEE') {
+      const targetTask = projects.find(p => p.id === projectId)?.tasks.find(t => t.id === taskId);
+      if (!targetTask || targetTask.assignedToId !== currentUser.id) return;
+    }
 
+    const cleanText = text.trim();
     const stamp = createActivityStamp();
     const newComment = {
       id: `c_${Date.now()}`,
@@ -1913,7 +2549,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       userName: currentUser.name,
       userRole: currentUser.title,
       userAvatar: currentUser.avatar,
-      text: text.trim(),
+      text: cleanText,
       timestamp: stamp.timestamp,
       likes: 0
     };
@@ -1935,7 +2571,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     appendActivity(
       projectId,
       'Comment',
-      `commented on ${taskId}: "${text.slice(0, 40)}${text.length > 40 ? '...' : ''}"`,
+      `commented on ${taskId}: "${cleanText.slice(0, 40)}${cleanText.length > 40 ? '...' : ''}"`,
+      taskId
+    );
+
+    if (API_BASE_URL) {
+      fetch(`${API_BASE_URL}/api/tasks/${encodeURIComponent(taskId)}/comments`, {
+        method: 'POST',
+        headers: buildAuthHeaders(true),
+        credentials: 'include',
+        body: JSON.stringify({ comment: cleanText })
+      }).catch(() => {});
+    }
+  };
+
+  const reportTaskIssue = async (
+    projectId: string,
+    taskId: string,
+    summary: string,
+    severity: string = 'High'
+  ) => {
+    if (!currentUser || !summary.trim()) return;
+    const cleanSummary = summary.trim();
+    if (currentUser.role === 'EMPLOYEE') {
+      const targetTask = projects.find(p => p.id === projectId)?.tasks.find(t => t.id === taskId);
+      if (!targetTask || targetTask.assignedToId !== currentUser.id) {
+        throw new Error('Employees can only report issues on their assigned tasks.');
+      }
+    }
+
+    if (API_BASE_URL) {
+      const response = await fetch(`${API_BASE_URL}/api/tasks/${encodeURIComponent(taskId)}/report-issue`, {
+        method: 'POST',
+        headers: buildAuthHeaders(true),
+        credentials: 'include',
+        body: JSON.stringify({ summary: cleanSummary, severity })
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.detail || payload?.message || 'Failed to report task issue.');
+      }
+    }
+
+    appendActivity(
+      projectId,
+      'Comment',
+      `reported a ${severity} issue on ${taskId}: "${cleanSummary}"`,
       taskId
     );
   };
@@ -2151,6 +2832,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const submitTimesheetsForApproval = async (entries: TimesheetEntry[], weekLabel?: string) => {
+    if (!API_BASE_URL || !currentUser || entries.length === 0) return;
+    const byProject = new Map<string, { hours: number; count: number }>();
+    for (const entry of entries) {
+      const curr = byProject.get(entry.projectId) || { hours: 0, count: 0 };
+      curr.hours += Number(entry.hours || 0);
+      curr.count += 1;
+      byProject.set(entry.projectId, curr);
+    }
+
+    await Promise.all(
+      Array.from(byProject.entries()).map(([projectId, info]) =>
+        fetch(`${API_BASE_URL}/api/approvals/timesheets/submit`, {
+          method: 'POST',
+          headers: buildAuthHeaders(true),
+          credentials: 'include',
+          body: JSON.stringify({
+            projectId,
+            totalHours: info.hours,
+            entriesCount: info.count,
+            weekLabel
+          })
+        }).catch(() => {})
+      )
+    );
+  };
+
+  const requestManagerApproval = async (data: {
+    title: string;
+    description: string;
+    projectId?: string;
+    priority?: NotificationPriority;
+  }) => {
+    if (!API_BASE_URL || !currentUser) return;
+    const response = await fetch(`${API_BASE_URL}/api/approvals/request`, {
+      method: 'POST',
+      headers: buildAuthHeaders(true),
+      credentials: 'include',
+      body: JSON.stringify(data)
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload?.detail || payload?.message || 'Failed to submit approval request.');
+    }
+  };
+
   // Attendance management
   const userAttendanceRecords = attendance.filter(a => a.userId === currentUser?.id);
   const isClockedIn = userAttendanceRecords.length > 0 && userAttendanceRecords[0].punchOut === '--:--';
@@ -2209,6 +2936,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: 'Pending'
     };
     setLeaves(prev => [newLeave, ...prev]);
+
+    if (API_BASE_URL) {
+      fetch(`${API_BASE_URL}/api/approvals/leaves/submit`, {
+        method: 'POST',
+        headers: buildAuthHeaders(true),
+        credentials: 'include',
+        body: JSON.stringify({
+          leaveType: leaveData.type,
+          startDate: leaveData.startDate,
+          endDate: leaveData.endDate,
+          days: leaveData.days,
+          reason: leaveData.reason
+        })
+      }).catch(() => {});
+    }
   };
 
   const cancelLeave = (id: string) => {
@@ -2236,6 +2978,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         register,
         changePassword,
         logout,
+        sessionExpiredMessage,
+        clearSessionExpiredMessage,
+        showSessionWarning,
+        sessionCountdownSeconds,
+        isRenewingSession,
+        continueSession,
         canCreateProject,
         canDeleteProject,
         canManageUsers,
@@ -2256,6 +3004,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addTask,
         deleteTask,
         addTaskComment,
+        reportTaskIssue,
         createUser,
         updateUser,
         deleteUser,
@@ -2264,6 +3013,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateTimesheetEntry,
         deleteTimesheetEntry,
         updateTimesheetStatus,
+        submitTimesheetsForApproval,
+        requestManagerApproval,
         clockIn,
         clockOut,
         isClockedIn,

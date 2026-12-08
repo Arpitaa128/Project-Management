@@ -358,7 +358,7 @@ const InfinityDevOpsGraphic: React.FC = () => {
 };
 
 export const LoginPage: React.FC = () => {
-  const { login, register } = useApp();
+  const { login, register, sessionExpiredMessage, clearSessionExpiredMessage } = useApp();
   const [activeTab, setActiveTab] = useState<'signin' | 'signup'>('signin');
 
   // Sign in state
@@ -379,6 +379,7 @@ export const LoginPage: React.FC = () => {
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    clearSessionExpiredMessage();
     setShowForgotHelp(false);
     setIsLoading(true);
 
@@ -395,6 +396,7 @@ export const LoginPage: React.FC = () => {
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    clearSessionExpiredMessage();
     setShowForgotHelp(false);
 
     if (!regName.trim() || !regEmail.trim() || !regPassword.trim()) {
@@ -565,6 +567,27 @@ export const LoginPage: React.FC = () => {
                 <span>Create New Account</span>
               </button>
             </div>
+
+            {/* Session Expired Notice Banner */}
+            {sessionExpiredMessage && !error && (
+              <div
+                role="alert"
+                className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-lg flex items-start justify-between gap-2.5"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
+                  <span className="leading-snug font-medium">{sessionExpiredMessage}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearSessionExpiredMessage}
+                  aria-label="Dismiss session expired notice"
+                  className="text-amber-600 hover:text-amber-800 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
             {/* Error Alert Banner */}
             {error && (

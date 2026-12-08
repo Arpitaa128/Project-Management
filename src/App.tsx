@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
-import { User } from './types';
-import { Shield } from 'lucide-react';
+import { AppNotification, User } from './types';
+import { Clock, LogOut, Shield } from 'lucide-react';
 import { LoginPage } from './components/LoginPage';
 import { Sidebar } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
@@ -98,7 +98,11 @@ function resolveViewFromPath(pathname: string, role: User['role']): { view: View
   if (clean === '/attendance') return { view: 'attendance' };
   if (clean === '/leave') return { view: 'leave' };
   if (clean === '/projects' || clean === '/my-projects') return { view: 'my_projects' };
-  if (clean === '/projects/create' || clean === '/create-project') return { view: 'create_project' };
+  if (clean === '/projects/create' || clean === '/create-project') {
+    return role === 'ADMIN'
+      ? { view: 'create_project' }
+      : { view: 'my_projects', redirectPath: '/projects' };
+  }
   if (clean === '/projects/detail') return { view: 'project_detail' };
   if (clean === '/tasks' || clean === '/task-board') return { view: 'task_board' };
   if (clean === '/timesheets' || clean === '/timesheet') return { view: 'timesheet' };
@@ -113,12 +117,23 @@ interface MainLayoutProps {
 }
 
 const MainLayout: React.FC<MainLayoutProps> = ({ currentUser }) => {
-  const { selectedProjectId, setSelectedProjectId } = useApp();
+  const {
+    projects,
+    selectedProjectId,
+    setSelectedProjectId,
+    markNotificationAsRead,
+    showSessionWarning,
+    sessionCountdownSeconds,
+    isRenewingSession,
+    continueSession,
+    logout
+  } = useApp();
   const [currentView, setCurrentView] = useState<ViewType>(() => {
     const resolved = resolveViewFromPath(window.location.pathname, currentUser.role);
     return resolved.view;
   });
   const [detailSubTab, setDetailSubTab] = useState<string>('Overview');
+  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   // Sync URL on mount / role validation and listen to browser back/forward
@@ -136,9 +151,20 @@ const MainLayout: React.FC<MainLayoutProps> = ({ currentUser }) => {
     return () => window.removeEventListener('popstate', syncFromLocation);
   }, [currentUser.id, currentUser.role]);
 
-  const handleSelectProject = (projectId: string, initialTab: string = 'Overview') => {
+  const handleSelectProject = (
+    projectId: string,
+    initialTab: string = 'Overview',
+    initialTaskId: string | null = null
+  ) => {
+    if (currentUser.role === 'EMPLOYEE') {
+      const targetProj = projects.find(p => p.id === projectId);
+      if (targetProj && !targetProj.teamMembers.some(m => m.employeeId === currentUser.id)) {
+        return;
+      }
+    }
     setSelectedProjectId(projectId);
     setDetailSubTab(initialTab);
+    setDetailTaskId(initialTaskId);
     setCurrentView('project_detail');
     window.history.pushState(null, '', '/projects/detail');
   };
@@ -158,11 +184,47 @@ const MainLayout: React.FC<MainLayoutProps> = ({ currentUser }) => {
     if (view === 'create_project' && currentUser.role !== 'ADMIN') {
       targetView = 'my_projects';
     }
+    setDetailTaskId(null);
     setCurrentView(targetView);
     const nextPath = getPathForView(targetView, currentUser.role);
     if (window.location.pathname !== nextPath) {
       window.history.pushState(null, '', nextPath);
     }
+  };
+
+  const handleOpenNotification = (notification: AppNotification) => {
+    if (!notification.isRead) {
+      markNotificationAsRead(notification.id);
+    }
+    if (
+      notification.targetView === 'timesheet' ||
+      notification.eventType === 'TIMESHEET_APPROVAL_REQUIRED' ||
+      notification.actionUrl?.startsWith('/timesheets')
+    ) {
+      handleNavigate('timesheet');
+      return;
+    }
+    if (
+      notification.targetView === 'leave' ||
+      notification.eventType === 'LEAVE_REQUEST_SUBMITTED' ||
+      notification.actionUrl?.startsWith('/leave')
+    ) {
+      handleNavigate('leave');
+      return;
+    }
+    if (notification.projectId) {
+      if (notification.taskId) {
+        handleSelectProject(notification.projectId, 'Tasks', notification.taskId);
+        return;
+      }
+      if (notification.milestoneId || notification.targetTab === 'Milestones') {
+        handleSelectProject(notification.projectId, 'Milestones');
+        return;
+      }
+      handleSelectProject(notification.projectId, notification.targetTab || 'Overview');
+      return;
+    }
+    handleNavigate('notifications');
   };
 
   return (
@@ -178,6 +240,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ currentUser }) => {
           onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
           onNavigate={handleNavigate}
           onSelectProject={handleSelectProject}
+          onOpenNotification={handleOpenNotification}
         />
 
         <main className="flex-1 overflow-y-auto">
@@ -190,7 +253,9 @@ const MainLayout: React.FC<MainLayoutProps> = ({ currentUser }) => {
 
           {currentView === 'profile' && <ProfileView />}
 
-          {currentView === 'notifications' && <NotificationsView />}
+          {currentView === 'notifications' && (
+            <NotificationsView onOpenNotification={handleOpenNotification} />
+          )}
 
           {currentView === 'attendance' && <AttendanceView />}
 
@@ -231,9 +296,13 @@ const MainLayout: React.FC<MainLayoutProps> = ({ currentUser }) => {
 
           {currentView === 'project_detail' && (
             <ProjectDetailView
-              projectId={selectedProjectId || 'proj_qlik'}
+              projectId={selectedProjectId || ''}
               activeSubTab={detailSubTab}
-              onNavigateSubTab={tab => setDetailSubTab(tab)}
+              initialTaskId={detailTaskId}
+              onNavigateSubTab={tab => {
+                setDetailTaskId(null);
+                setDetailSubTab(tab);
+              }}
               onBack={() => handleNavigate('my_projects')}
             />
           )}
@@ -258,6 +327,72 @@ const MainLayout: React.FC<MainLayoutProps> = ({ currentUser }) => {
           {currentView === 'settings' && <HRMSExtrasView section="settings" />}
         </main>
       </div>
+
+      {/* Session Expiry Warning Popup */}
+      {showSessionWarning && (
+        <div
+          className="fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="session-timeout-title"
+          aria-describedby="session-timeout-desc"
+        >
+          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="h-1.5 w-full bg-gradient-to-r from-[#002266] via-[#0b5ed7] to-[#d90429]" />
+            <div className="p-6 space-y-5">
+              <div className="flex items-start gap-3.5">
+                <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shrink-0">
+                  <Clock className="w-5 h-5" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2
+                    id="session-timeout-title"
+                    className="text-base font-bold text-slate-900 leading-snug"
+                  >
+                    Your session is about to expire!
+                  </h2>
+                  <p
+                    id="session-timeout-desc"
+                    className="text-xs text-slate-600 leading-relaxed"
+                  >
+                    You have been inactive for some time. For security reasons, you will be automatically logged out.
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3.5 flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-600">
+                  Automatic logout in
+                </span>
+                <span className="text-lg font-bold text-[#d90429] tabular-nums">
+                  {sessionCountdownSeconds}s
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => logout('manual')}
+                  disabled={isRenewingSession}
+                  className="h-10 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                >
+                  <LogOut className="w-4 h-4 shrink-0" />
+                  <span>Logout</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={continueSession}
+                  disabled={isRenewingSession}
+                  autoFocus
+                  className="h-10 px-4 rounded-lg bg-[#0b5ed7] hover:bg-[#094db3] text-white text-xs font-semibold shadow-sm flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                >
+                  <span>{isRenewingSession ? 'Validating...' : 'Continue Session'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -80,6 +80,8 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
     addTimesheetEntry
   } = useApp();
 
+  const isEmployee = currentUser?.role === 'EMPLOYEE';
+
   const [search, setSearch] = useState('');
   const [issueTypeFilter, setIssueTypeFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -126,8 +128,11 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
 
   // Only show Jira issues explicitly created by users and persisted in backend/storage
   const jiraIssues = useMemo(
-    () => project.tasks.filter((t) => Boolean(t.isJiraIssue || t.issueType)),
-    [project.tasks]
+    () =>
+      project.tasks.filter(
+        (t) => Boolean(t.isJiraIssue || t.issueType) && (!isEmployee || t.assignedToId === currentUser?.id)
+      ),
+    [project.tasks, isEmployee, currentUser?.id]
   );
 
   // Regular milestone/project tasks (available only when user explicitly chooses to create an issue from one)
@@ -201,6 +206,7 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
   }, [timesheets, project.id, selectedIssue]);
 
   const openCreateModal = () => {
+    if (!canManage) return;
     setFormError(null);
     setNewSummary('');
     setNewIssueType('Task');
@@ -242,7 +248,7 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
 
   const handleCreateIssue = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newSummary.trim() || isCreating) return;
+    if (!canManage || !newSummary.trim() || isCreating) return;
 
     setFormError(null);
     setIsCreating(true);
@@ -312,7 +318,7 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
   };
 
   const handleToggleCriterion = async (issue: Task, subId: string) => {
-    if (!issue.subtasks) return;
+    if (isEmployee || (!canManage && issue.assignedToId !== currentUser?.id) || !issue.subtasks) return;
     const nextSubs = issue.subtasks.map((s) =>
       s.id === subId
         ? { ...s, status: s.status === 'Completed' ? ('In Progress' as const) : ('Completed' as const) }
@@ -327,7 +333,7 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
 
   const handleAddLabel = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedIssue || !newLabelInput.trim()) return;
+    if (!canManage || !selectedIssue || !newLabelInput.trim()) return;
     const existing = selectedIssue.labels || [];
     if (!existing.includes(newLabelInput.trim())) {
       await updateTask(project.id, selectedIssue.id, {
@@ -391,7 +397,7 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
   };
 
   const canEditSelectedIssue =
-    selectedIssue ? canManage || selectedIssue.assignedToId === currentUser?.id : false;
+    selectedIssue ? !isEmployee && (canManage || selectedIssue.assignedToId === currentUser?.id) : false;
 
   return (
     <div className="space-y-3">
@@ -407,15 +413,9 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
       {/* Main Split: Full width when no issue selected (or empty), 8/4 split when an actual issue is selected */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
         <div className={`${selectedIssue ? 'lg:col-span-8' : 'lg:col-span-12'} space-y-3`}>
-          {/* Header Count & Action */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-blue-600" />
-              <h2 className="text-xs font-bold text-slate-900 tabular-nums">
-                Jira Issues: {stats.total}
-              </h2>
-            </div>
-            {canManage && jiraIssues.length > 0 && (
+          {/* Header Action */}
+          {canManage && jiraIssues.length > 0 && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={openCreateModal}
@@ -424,8 +424,8 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
                 <Plus className="w-3.5 h-3.5" />
                 <span>Create Issue</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* 6 KPI Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5">
@@ -587,18 +587,20 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
                       <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-semibold">
-                        <th className="py-2 px-2.5 w-8">
-                          <input
-                            type="checkbox"
-                            checked={
-                              pagedIssues.length > 0 && pagedIssues.every((t) => checkedIds.includes(t.id))
-                            }
-                            onChange={(e) =>
-                              setCheckedIds(e.target.checked ? pagedIssues.map((t) => t.id) : [])
-                            }
-                            className="rounded border-slate-300 text-blue-600"
-                          />
-                        </th>
+                        {!isEmployee && (
+                          <th className="py-2 px-2.5 w-8">
+                            <input
+                              type="checkbox"
+                              checked={
+                                pagedIssues.length > 0 && pagedIssues.every((t) => checkedIds.includes(t.id))
+                              }
+                              onChange={(e) =>
+                                setCheckedIds(e.target.checked ? pagedIssues.map((t) => t.id) : [])
+                              }
+                              className="rounded border-slate-300 text-blue-600"
+                            />
+                          </th>
+                        )}
                         <th className="py-2 px-2">Key</th>
                         <th className="py-2 px-2">Summary</th>
                         <th className="py-2 px-2 whitespace-nowrap">Issue Type</th>
@@ -613,7 +615,7 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
                     <tbody className="divide-y divide-slate-100">
                       {pagedIssues.length === 0 ? (
                         <tr>
-                          <td colSpan={10} className="py-12 text-center text-xs text-slate-400">
+                          <td colSpan={isEmployee ? 9 : 10} className="py-12 text-center text-xs text-slate-400">
                             No Jira issues match the active filters.
                           </td>
                         </tr>
@@ -637,18 +639,20 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
                                 selectedIssue?.id === issue.id ? 'bg-blue-50/50' : 'hover:bg-slate-50/60'
                               }`}
                             >
-                              <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
-                                <input
-                                  type="checkbox"
-                                  checked={checkedIds.includes(issue.id)}
-                                  onChange={(e) =>
-                                    setCheckedIds((prev) =>
-                                      e.target.checked ? [...prev, issue.id] : prev.filter((id) => id !== issue.id)
-                                    )
-                                  }
-                                  className="rounded border-slate-300 text-blue-600"
-                                />
-                              </td>
+                              {!isEmployee && (
+                                <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
+                                  <input
+                                    type="checkbox"
+                                    checked={checkedIds.includes(issue.id)}
+                                    onChange={(e) =>
+                                      setCheckedIds((prev) =>
+                                        e.target.checked ? [...prev, issue.id] : prev.filter((id) => id !== issue.id)
+                                      )
+                                    }
+                                    className="rounded border-slate-300 text-blue-600"
+                                  />
+                                </td>
+                              )}
                               <td className="py-2 px-2 font-bold text-blue-600 whitespace-nowrap tabular-nums">
                                 <button
                                   type="button"
@@ -786,20 +790,30 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
 
               <div className="flex items-start justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900 leading-snug">{selectedIssue.name}</h3>
-                <select
-                  value={selectedIssue.status}
-                  disabled={!canEditSelectedIssue}
-                  onChange={(e) =>
-                    updateTaskStatus(project.id, selectedIssue.id, e.target.value as Task['status'])
-                  }
-                  className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-[11px] font-semibold border-0 cursor-pointer shrink-0 disabled:opacity-75 disabled:cursor-not-allowed"
-                >
-                  <option value="Planned">To Do</option>
-                  <option value="In Progress">In Progress</option>
-                  <option value="In Review">In Review</option>
-                  <option value="Completed">Resolved</option>
-                  <option value="Overdue">Blocked</option>
-                </select>
+                {isEmployee || !canEditSelectedIssue ? (
+                  <span
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold shrink-0 ${
+                      (ISSUE_STATUS_STYLE[selectedIssue.status] || ISSUE_STATUS_STYLE.Planned).badge
+                    }`}
+                  >
+                    {(ISSUE_STATUS_STYLE[selectedIssue.status] || ISSUE_STATUS_STYLE.Planned).label}
+                  </span>
+                ) : (
+                  <select
+                    value={selectedIssue.status}
+                    disabled={!canEditSelectedIssue}
+                    onChange={(e) =>
+                      updateTaskStatus(project.id, selectedIssue.id, e.target.value as Task['status'])
+                    }
+                    className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-[11px] font-semibold border-0 cursor-pointer shrink-0 disabled:opacity-75 disabled:cursor-not-allowed"
+                  >
+                    <option value="Planned">To Do</option>
+                    <option value="In Progress">In Progress</option>
+                    <option value="In Review">In Review</option>
+                    <option value="Completed">Resolved</option>
+                    <option value="Overdue">Blocked</option>
+                  </select>
+                )}
               </div>
 
               <div className="text-[11px] text-slate-400 tabular-nums">
@@ -952,12 +966,18 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
                     <div className="font-bold text-slate-800">Acceptance Criteria</div>
                     <div className="space-y-1.5">
                       {selectedIssue.subtasks.map((sub) => (
-                        <label key={sub.id} className="flex items-start gap-2 cursor-pointer text-slate-700">
+                        <label
+                          key={sub.id}
+                          className={`flex items-start gap-2 text-slate-700 ${
+                            canEditSelectedIssue ? 'cursor-pointer' : 'cursor-default opacity-80'
+                          }`}
+                        >
                           <input
                             type="checkbox"
                             checked={sub.status === 'Completed'}
+                            disabled={!canEditSelectedIssue}
                             onChange={() => handleToggleCriterion(selectedIssue, sub.id)}
-                            className="mt-0.5 rounded border-slate-300 text-blue-600"
+                            className="mt-0.5 rounded border-slate-300 text-blue-600 disabled:cursor-not-allowed"
                           />
                           <span>{sub.name}</span>
                         </label>
@@ -1081,7 +1101,7 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
       </div>
 
       {/* Create Issue Modal */}
-      {isCreateOpen && (
+      {isCreateOpen && canManage && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 border border-slate-200 shadow-xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-3">

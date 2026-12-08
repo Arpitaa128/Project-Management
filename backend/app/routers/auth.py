@@ -1,15 +1,20 @@
 from typing import Any, Dict, Optional
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
 from ..config import COOKIE_SECURE
 from ..database import db_cursor, fetch_one, is_identity_column, next_pk_value
 from ..security import (
     AUTH_COOKIE_NAME,
+    build_session_metadata,
     create_access_token,
+    extract_token_from_request,
     get_current_user,
+    get_inactivity_timeout_seconds,
     hash_password,
     normalize_role,
+    renew_user_session,
+    revoke_session,
     verify_password,
 )
 
@@ -34,6 +39,10 @@ class RegisterRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str
+
+
+class RenewSessionRequest(BaseModel):
+    remember_me: bool = True
 
 
 def _resolve_employee_by_email(email: str) -> Optional[Dict[str, Any]]:
@@ -309,7 +318,7 @@ def _set_auth_cookie(response: Response, token: str, remember_me: bool) -> None:
         httponly=True,
         secure=COOKIE_SECURE,
         samesite="none" if COOKIE_SECURE else "lax",
-        max_age=(86400 * 7) if remember_me else None,
+        max_age=get_inactivity_timeout_seconds() if remember_me else None,
         path="/",
     )
 
@@ -326,7 +335,12 @@ def login(payload: LoginRequest, response: Response) -> Dict[str, Any]:
     user = _authenticate_against_sql_server(identifier, payload.password)
     token = create_access_token(user)
     _set_auth_cookie(response, token, payload.remember_me)
-    return {"access_token": token, "token_type": "bearer", "user": user}
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": user,
+        "session": build_session_metadata(token),
+    }
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
@@ -424,16 +438,50 @@ def register(payload: RegisterRequest, response: Response) -> Dict[str, Any]:
     )
     token = create_access_token(user)
     _set_auth_cookie(response, token, True)
-    return {"access_token": token, "token_type": "bearer", "user": user}
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": user,
+        "session": build_session_metadata(token),
+    }
 
 
 @router.get("/me")
-def me(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
-    return {"user": current_user}
+def me(request: Request, current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    token = extract_token_from_request(request) or ""
+    return {
+        "user": current_user,
+        "session": build_session_metadata(token),
+    }
+
+
+@router.post("/session/renew")
+@router.post("/refresh")
+def renew_session(
+    request: Request,
+    response: Response,
+    payload: Optional[RenewSessionRequest] = None,
+) -> Dict[str, Any]:
+    token = extract_token_from_request(request)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+        )
+    new_token, user, session_meta = renew_user_session(token)
+    remember_me = payload.remember_me if payload is not None else True
+    _set_auth_cookie(response, new_token, remember_me)
+    return {
+        "access_token": new_token,
+        "token_type": "bearer",
+        "user": user,
+        "session": session_meta,
+    }
 
 
 @router.post("/logout")
-def logout(response: Response) -> Dict[str, Any]:
+def logout(request: Request, response: Response) -> Dict[str, Any]:
+    revoke_session(extract_token_from_request(request))
     response.delete_cookie(key=AUTH_COOKIE_NAME, path="/")
     return {"success": True}
 

@@ -170,13 +170,19 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
     addTimesheetEntry
   } = useApp();
 
+  const isEmployee = currentUser?.role === 'EMPLOYEE';
+  const scopedTasks = useMemo(
+    () => (isEmployee ? project.tasks.filter((t) => t.assignedToId === currentUser?.id) : project.tasks),
+    [project.tasks, isEmployee, currentUser?.id]
+  );
+
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [assigneeFilter, setAssigneeFilter] = useState('All');
   const [typeFilter, setTypeFilter] = useState('All');
   const [dueFilter, setDueFilter] = useState('All');
 
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() => project.tasks[0]?.id || null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() => scopedTasks[0]?.id || null);
   const [hasDismissedDrawer, setHasDismissedDrawer] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'Details' | 'Comments' | 'Attachments' | 'Activity'>('Details');
   const [checkedTaskIds, setCheckedTaskIds] = useState<string[]>([]);
@@ -213,14 +219,14 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
 
   useEffect(() => {
     if (hasDismissedDrawer) return;
-    if (project.tasks.length === 0) {
+    if (scopedTasks.length === 0) {
       setSelectedTaskId(null);
       return;
     }
-    if (!selectedTaskId || !project.tasks.some((t) => t.id === selectedTaskId)) {
-      setSelectedTaskId(project.tasks[0].id);
+    if (!selectedTaskId || !scopedTasks.some((t) => t.id === selectedTaskId)) {
+      setSelectedTaskId(scopedTasks[0].id);
     }
-  }, [project.tasks, selectedTaskId, hasDismissedDrawer]);
+  }, [scopedTasks, selectedTaskId, hasDismissedDrawer]);
 
   useEffect(() => {
     if (!notice) return;
@@ -229,14 +235,14 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
   }, [notice]);
 
   const selectedTask = useMemo(
-    () => project.tasks.find((t) => t.id === selectedTaskId) || null,
-    [project.tasks, selectedTaskId]
+    () => scopedTasks.find((t) => t.id === selectedTaskId) || null,
+    [scopedTasks, selectedTaskId]
   );
 
-  const canEditTask = (task: Task) => canManage || task.assignedToId === currentUser?.id;
+  const canEditTask = (task: Task) => !isEmployee && (canManage || task.assignedToId === currentUser?.id);
 
   const kpiStats = useMemo(() => {
-    const tasks = project.tasks;
+    const tasks = scopedTasks;
     const total = tasks.length;
     const completed = tasks.filter((t) => t.status === 'Completed').length;
     const inProgress = tasks.filter((t) => t.status === 'In Progress' || t.status === 'In Review').length;
@@ -249,21 +255,21 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
           )
         : 0;
     return { total, completed, inProgress, notStarted, overdue, progressPct };
-  }, [project.tasks]);
+  }, [scopedTasks]);
 
   const assigneeOptions = useMemo(() => {
     const map = new Map<string, string>();
-    for (const t of project.tasks) {
+    for (const t of scopedTasks) {
       if (t.assignedToId || t.assignedToName) {
         map.set(t.assignedToId || t.assignedToName, t.assignedToName || 'Unassigned');
       }
     }
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [project.tasks]);
+  }, [scopedTasks]);
 
   const typeOptions = useMemo(
-    () => Array.from(new Set(project.tasks.map((t) => t.type).filter(Boolean))),
-    [project.tasks]
+    () => Array.from(new Set(scopedTasks.map((t) => t.type).filter(Boolean))),
+    [scopedTasks]
   );
 
   const filteredTasks = useMemo(() => {
@@ -272,7 +278,7 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
     const weekEnd = todayStart + 7 * 86400000;
     const monthEnd = todayStart + 30 * 86400000;
 
-    return project.tasks.filter((t) => {
+    return scopedTasks.filter((t) => {
       const q = searchTerm.trim().toLowerCase();
       const matchesSearch =
         !q ||
@@ -298,10 +304,10 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
 
       return matchesSearch && matchesStatus && matchesAssignee && matchesType && matchesDue;
     });
-  }, [project.tasks, searchTerm, statusFilter, assigneeFilter, typeFilter, dueFilter]);
+  }, [scopedTasks, searchTerm, statusFilter, assigneeFilter, typeFilter, dueFilter]);
 
   const statusSlices: DonutSlice[] = useMemo(() => {
-    const total = project.tasks.length;
+    const total = scopedTasks.length;
     const pct = (c: number) => (total > 0 ? Math.round((c / total) * 100) : 0);
     return [
       { label: 'Completed', count: kpiStats.completed, pct: pct(kpiStats.completed), color: STATUS_COLORS.Completed.hex },
@@ -309,30 +315,30 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
       { label: 'Not Started', count: kpiStats.notStarted, pct: pct(kpiStats.notStarted), color: STATUS_COLORS.Planned.hex },
       { label: 'Overdue', count: kpiStats.overdue, pct: pct(kpiStats.overdue), color: STATUS_COLORS.Overdue.hex }
     ];
-  }, [project.tasks.length, kpiStats]);
+  }, [scopedTasks.length, kpiStats]);
 
   const typeCounts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const t of project.tasks) {
+    for (const t of scopedTasks) {
       map.set(t.type, (map.get(t.type) || 0) + 1);
     }
     return Array.from(map.entries())
       .map(([type, count]) => ({ type, count }))
       .sort((a, b) => b.count - a.count);
-  }, [project.tasks]);
+  }, [scopedTasks]);
 
   const prioritySlices: DonutSlice[] = useMemo(() => {
-    const total = project.tasks.length;
-    const high = project.tasks.filter((t) => t.priority === 'High').length;
-    const medium = project.tasks.filter((t) => t.priority === 'Medium').length;
-    const low = project.tasks.filter((t) => t.priority === 'Low').length;
+    const total = scopedTasks.length;
+    const high = scopedTasks.filter((t) => t.priority === 'High').length;
+    const medium = scopedTasks.filter((t) => t.priority === 'Medium').length;
+    const low = scopedTasks.filter((t) => t.priority === 'Low').length;
     const pct = (c: number) => (total > 0 ? Math.round((c / total) * 100) : 0);
     return [
       { label: 'High', count: high, pct: pct(high), color: PRIORITY_COLORS.High.hex },
       { label: 'Medium', count: medium, pct: pct(medium), color: PRIORITY_COLORS.Medium.hex },
       { label: 'Low', count: low, pct: pct(low), color: PRIORITY_COLORS.Low.hex }
     ];
-  }, [project.tasks]);
+  }, [scopedTasks]);
 
   const projectActivities = useMemo(
     () => activities.filter((a) => a.projectId === project.id),
@@ -359,6 +365,7 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
   };
 
   const handleStatusChange = async (task: Task, nextStatus: Task['status']) => {
+    if (isEmployee || !canEditTask(task)) return;
     setErrorMsg(null);
     try {
       await updateTaskStatus(project.id, task.id, nextStatus);
@@ -369,11 +376,11 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
   };
 
   const handleBulkStatusUpdate = async (nextStatus: Task['status']) => {
-    if (checkedTaskIds.length === 0 || isMutating) return;
+    if (isEmployee || checkedTaskIds.length === 0 || isMutating) return;
     setErrorMsg(null);
     setIsMutating(true);
     try {
-      const targets = project.tasks.filter((t) => checkedTaskIds.includes(t.id) && canEditTask(t));
+      const targets = scopedTasks.filter((t) => checkedTaskIds.includes(t.id) && canEditTask(t));
       for (const task of targets) {
         await updateTaskStatus(project.id, task.id, nextStatus);
       }
@@ -387,6 +394,7 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
   };
 
   const handleOpenAddTask = () => {
+    if (!canManage) return;
     setEditingTask(null);
     setTaskName('');
     setTaskDesc('');
@@ -403,6 +411,7 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
   };
 
   const handleOpenEditTask = (task: Task) => {
+    if (!canManage) return;
     setEditingTask(task);
     setTaskName(task.name);
     setTaskDesc(task.description || '');
@@ -420,7 +429,7 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
 
   const handleSaveTaskModal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!taskName.trim() || isMutating) return;
+    if (!canManage || !taskName.trim() || isMutating) return;
     setErrorMsg(null);
     setIsMutating(true);
     try {
@@ -483,7 +492,7 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
   };
 
   const handleDeleteTaskItem = async (task: Task) => {
-    if (isMutating) return;
+    if (!canManage || isMutating) return;
     setErrorMsg(null);
     setIsMutating(true);
     try {
@@ -565,58 +574,58 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
       )}
 
       {/* 5 KPI Stat Cards + Overall Task Progress */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-12 gap-2.5">
-        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-2.5 flex items-center gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-[repeat(5,minmax(0,1fr))_minmax(220px,1.5fr)] gap-2.5">
+        <div className="bg-white rounded-xl border border-slate-200 p-2.5 flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
             <ListChecks className="w-4 h-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="text-base font-bold text-slate-900 tabular-nums leading-tight">{kpiStats.total}</div>
-            <div className="text-[11px] font-medium text-slate-500">Total Tasks</div>
+            <div className="text-[11px] font-medium text-slate-500 truncate">Total Tasks</div>
           </div>
         </div>
 
-        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-2.5 flex items-center gap-2.5">
+        <div className="bg-white rounded-xl border border-slate-200 p-2.5 flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
             <CheckCircle2 className="w-4 h-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="text-base font-bold text-slate-900 tabular-nums leading-tight">{kpiStats.completed}</div>
-            <div className="text-[11px] font-medium text-slate-500">Completed</div>
+            <div className="text-[11px] font-medium text-slate-500 truncate">Completed</div>
           </div>
         </div>
 
-        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-2.5 flex items-center gap-2.5">
+        <div className="bg-white rounded-xl border border-slate-200 p-2.5 flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
             <PlayCircle className="w-4 h-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="text-base font-bold text-slate-900 tabular-nums leading-tight">{kpiStats.inProgress}</div>
-            <div className="text-[11px] font-medium text-slate-500">In Progress</div>
+            <div className="text-[11px] font-medium text-slate-500 truncate">In Progress</div>
           </div>
         </div>
 
-        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-2.5 flex items-center gap-2.5">
+        <div className="bg-white rounded-xl border border-slate-200 p-2.5 flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-full bg-violet-50 text-violet-600 flex items-center justify-center shrink-0">
             <Clock className="w-4 h-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="text-base font-bold text-slate-900 tabular-nums leading-tight">{kpiStats.notStarted}</div>
-            <div className="text-[11px] font-medium text-slate-500">Not Started</div>
+            <div className="text-[11px] font-medium text-slate-500 truncate">Not Started</div>
           </div>
         </div>
 
-        <div className="lg:col-span-1 sm:col-span-1 bg-white rounded-xl border border-slate-200 p-2.5 flex items-center gap-2">
-          <div className="w-7 h-7 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
-            <AlertTriangle className="w-3.5 h-3.5" />
+        <div className="bg-white rounded-xl border border-slate-200 p-2.5 flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-4 h-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="text-base font-bold text-slate-900 tabular-nums leading-tight">{kpiStats.overdue}</div>
-            <div className="text-[11px] font-medium text-slate-500">Overdue</div>
+            <div className="text-[11px] font-medium text-slate-500 truncate">Overdue</div>
           </div>
         </div>
 
-        <div className="col-span-2 sm:col-span-3 lg:col-span-3 bg-white rounded-xl border border-slate-200 p-2.5 flex flex-col justify-center">
+        <div className="col-span-2 sm:col-span-1 bg-white rounded-xl border border-slate-200 p-2.5 flex flex-col justify-center">
           <div className="text-xs font-semibold text-slate-800 mb-1.5">Overall Task Progress</div>
           <div className="flex items-center gap-2.5">
             <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
@@ -714,7 +723,7 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
       </div>
 
       {/* Bulk Action Bar */}
-      {checkedTaskIds.length > 0 && (
+      {!isEmployee && checkedTaskIds.length > 0 && (
         <div className="px-4 py-2.5 bg-blue-50 border border-blue-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
           <span className="font-semibold text-blue-900">
             {checkedTaskIds.length} {checkedTaskIds.length === 1 ? 'task' : 'tasks'} selected
@@ -756,21 +765,23 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-semibold">
-                  <th className="py-2 px-2.5 w-8">
-                    <input
-                      type="checkbox"
-                      checked={allFilteredChecked}
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setCheckedTaskIds(filteredTasks.map((t) => t.id));
-                        } else {
-                          setCheckedTaskIds([]);
-                        }
-                      }}
-                      className="rounded border-slate-300 text-blue-600"
-                      aria-label="Select all visible tasks"
-                    />
-                  </th>
+                  {!isEmployee && (
+                    <th className="py-2 px-2.5 w-8">
+                      <input
+                        type="checkbox"
+                        checked={allFilteredChecked}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setCheckedTaskIds(filteredTasks.map((t) => t.id));
+                          } else {
+                            setCheckedTaskIds([]);
+                          }
+                        }}
+                        className="rounded border-slate-300 text-blue-600"
+                        aria-label="Select all visible tasks"
+                      />
+                    </th>
+                  )}
                   <th className="py-2 px-2 whitespace-nowrap">#</th>
                   <th className="py-2 px-2 whitespace-nowrap">Task Name</th>
                   <th className="py-2 px-2 whitespace-nowrap">Type</th>
@@ -786,11 +797,11 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {filteredTasks.length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="py-12 px-6 text-center">
+                    <td colSpan={isEmployee ? 10 : 11} className="py-12 px-6 text-center">
                       <FolderGit2 className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                       <p className="text-sm font-semibold text-slate-800">No tasks match your filters</p>
                       <p className="text-xs text-slate-500 mt-1">
-                        Try resetting filters or add a new task to get started.
+                        Try resetting filters{canManage ? ' or add a new task to get started' : ''}.
                       </p>
                     </td>
                   </tr>
@@ -814,20 +825,22 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
                           isSelected ? 'bg-blue-50/50' : 'hover:bg-slate-50/70'
                         }`}
                       >
-                        <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setCheckedTaskIds((prev) => [...prev, task.id]);
-                              } else {
-                                setCheckedTaskIds((prev) => prev.filter((id) => id !== task.id));
-                              }
-                            }}
-                            className="rounded border-slate-300 text-blue-600"
-                          />
-                        </td>
+                        {!isEmployee && (
+                          <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setCheckedTaskIds((prev) => [...prev, task.id]);
+                                } else {
+                                  setCheckedTaskIds((prev) => prev.filter((id) => id !== task.id));
+                                }
+                              }}
+                              className="rounded border-slate-300 text-blue-600"
+                            />
+                          </td>
+                        )}
 
                         <td
                           className="py-2 px-2 font-semibold text-blue-600 whitespace-nowrap tabular-nums"
@@ -877,18 +890,24 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
                         </td>
 
                         <td className="py-2 px-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                          <select
-                            value={task.status}
-                            disabled={!canEditTask(task)}
-                            onChange={(e) => handleStatusChange(task, e.target.value as Task['status'])}
-                            className={`px-2 py-0.5 rounded text-[11px] font-semibold border-0 cursor-pointer focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed ${statusMeta.badge}`}
-                          >
-                            <option value="Planned">Not Started</option>
-                            <option value="In Progress">In Progress</option>
-                            <option value="In Review">In Review</option>
-                            <option value="Completed">Completed</option>
-                            <option value="Overdue">Overdue</option>
-                          </select>
+                          {isEmployee ? (
+                            <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${statusMeta.badge}`}>
+                              {statusMeta.label}
+                            </span>
+                          ) : (
+                            <select
+                              value={task.status}
+                              disabled={!canEditTask(task)}
+                              onChange={(e) => handleStatusChange(task, e.target.value as Task['status'])}
+                              className={`px-2 py-0.5 rounded text-[11px] font-semibold border-0 cursor-pointer focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed ${statusMeta.badge}`}
+                            >
+                              <option value="Planned">Not Started</option>
+                              <option value="In Progress">In Progress</option>
+                              <option value="In Review">In Review</option>
+                              <option value="Completed">Completed</option>
+                              <option value="Overdue">Overdue</option>
+                            </select>
+                          )}
                         </td>
 
                         <td className="py-2 px-2 whitespace-nowrap">
@@ -1373,7 +1392,7 @@ export const ProjectTasksTab: React.FC<ProjectTasksTabProps> = ({
       </div>
 
       {/* Modal: Add / Edit Task */}
-      {isTaskModalOpen && (
+      {isTaskModalOpen && canManage && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 border border-slate-200 shadow-xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-3">
