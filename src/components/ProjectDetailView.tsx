@@ -24,6 +24,7 @@ interface ProjectDetailProps {
   projectId: string;
   onBack: () => void;
   activeSubTab?: string;
+  initialTaskId?: string | null;
   onNavigateSubTab?: (tab: string) => void;
 }
 
@@ -31,6 +32,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   projectId,
   onBack,
   activeSubTab = 'Overview',
+  initialTaskId = null,
   onNavigateSubTab
 }) => {
   const {
@@ -46,13 +48,17 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   } = useApp();
 
   const [currentTab, setCurrentTab] = useState(activeSubTab);
-  const [fullDetailTaskId, setFullDetailTaskId] = useState<string | null>(null);
+  const [fullDetailTaskId, setFullDetailTaskId] = useState<string | null>(initialTaskId);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isMutating, setIsMutating] = useState(false);
 
   useEffect(() => {
     setCurrentTab(activeSubTab);
   }, [activeSubTab]);
+
+  useEffect(() => {
+    setFullDetailTaskId(initialTaskId || null);
+  }, [initialTaskId, projectId]);
 
   // Edit Project Overview modal
   const [isEditingProject, setIsEditingProject] = useState(false);
@@ -73,12 +79,34 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   const [editMemberRole, setEditMemberRole] = useState('');
   const [editMemberAlloc, setEditMemberAlloc] = useState('50');
 
-  const project = projects.find(p => p.id === projectId) || projects[0];
+  const role = currentUser?.role || 'EMPLOYEE';
+  const isEmployee = role === 'EMPLOYEE';
+  const accessibleProjects = projects.filter(p => {
+    if (role === 'ADMIN') return true;
+    if (role === 'PROJECT_MANAGER') {
+      return p.projectManagerId === currentUser?.id || p.teamMembers.some(m => m.employeeId === currentUser?.id);
+    }
+    return p.teamMembers.some(m => m.employeeId === currentUser?.id);
+  });
+
+  const requestedProject = projectId ? projects.find(p => p.id === projectId) : undefined;
+  const project = projectId
+    ? accessibleProjects.find(p => p.id === projectId) || null
+    : accessibleProjects[0] || null;
 
   if (!project) {
     return (
-      <div className="p-8 text-center">
-        <p className="text-sm text-slate-500">Project not found or not yet loaded.</p>
+      <div className="p-8 max-w-xl mx-auto mt-10 bg-white rounded-2xl border border-slate-200 shadow-xs text-center">
+        <p className="text-sm font-semibold text-slate-800">
+          {requestedProject
+            ? 'Access Restricted: You are not assigned to this project.'
+            : 'No assigned projects found.'}
+        </p>
+        <p className="text-xs text-slate-500 mt-1">
+          {requestedProject
+            ? 'Employees can only view projects they are assigned to.'
+            : 'Projects assigned to you will appear here.'}
+        </p>
         <button onClick={onBack} className="mt-4 px-4 py-2 bg-blue-600 text-white rounded-lg text-xs font-semibold">
           Back to Projects
         </button>
@@ -87,7 +115,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   }
 
   const fullDetailTask = fullDetailTaskId
-    ? project.tasks.find(t => t.id === fullDetailTaskId) || null
+    ? project.tasks.find(t => t.id === fullDetailTaskId && (!isEmployee || t.assignedToId === currentUser?.id)) || null
     : null;
 
   if (fullDetailTask) {
@@ -106,7 +134,6 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
     );
   }
 
-  const role = currentUser?.role || 'EMPLOYEE';
   const canManageProject =
     role === 'ADMIN' ||
     (role === 'PROJECT_MANAGER' && project.projectManagerId === currentUser?.id);
@@ -148,6 +175,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   };
 
   const handleOpenEditProjectModal = () => {
+    if (!canManageProject) return;
     setActionError(null);
     setEditProjName(project.name);
     setEditProjClient(project.client);
@@ -161,7 +189,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
 
   const handleSaveProjectEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isMutating) return;
+    if (!canManageProject || isMutating) return;
     setActionError(null);
     setIsMutating(true);
     try {
@@ -485,14 +513,22 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                   <div className="relative w-24 h-24 flex items-center justify-center shrink-0">
                     <svg className="w-full h-full -rotate-90" viewBox="0 0 36 36">
                       <path
-                        className="text-slate-100"
+                        className="text-slate-200"
                         strokeWidth="3.5"
                         stroke="currentColor"
                         fill="none"
                         d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                       />
                       <path
-                        className="text-blue-600 transition-all duration-700"
+                        className={`transition-all duration-700 ${
+                          project.progress >= 60
+                            ? 'text-blue-600'
+                            : project.progress >= 40
+                            ? 'text-emerald-500'
+                            : project.progress >= 20
+                            ? 'text-amber-500'
+                            : 'text-red-500'
+                        }`}
                         strokeDasharray={`${project.progress}, 100`}
                         strokeWidth="3.5"
                         strokeLinecap="round"
@@ -632,7 +668,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                 <div className="flex items-center justify-between mb-2.5">
                   <h3 className="text-xs font-bold text-slate-900">Team Members</h3>
                   <button onClick={() => handleTabChange('Team')} className="text-xs text-blue-600 hover:underline">
-                    Manage ({project.teamMembers.length})
+                    {canManageProject ? `Manage (${project.teamMembers.length})` : `View (${project.teamMembers.length})`}
                   </button>
                 </div>
                 {project.teamMembers.length === 0 ? (
@@ -723,7 +759,11 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div>
               <h3 className="text-xs font-bold text-slate-900">Assigned Team Members ({project.teamMembers.length})</h3>
-              <p className="text-[11px] text-slate-500">Manage project roles, allocation percentages, and team assignments</p>
+              <p className="text-[11px] text-slate-500">
+                {canManageProject
+                  ? 'Manage project roles, allocation percentages, and team assignments'
+                  : 'View assigned team members and project roles'}
+              </p>
             </div>
             {canManageProject && (
               <button
@@ -932,7 +972,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
       )}
 
       {/* Modal: Edit Project */}
-      {isEditingProject && (
+      {isEditingProject && canManageProject && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 shadow-2xl border border-slate-200">
             <div className="flex items-center justify-between pb-2.5 border-b border-slate-100">

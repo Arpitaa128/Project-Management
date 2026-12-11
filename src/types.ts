@@ -61,7 +61,7 @@ export interface TeamMemberAssignment {
 }
 
 export type TaskStatus = 'Planned' | 'In Progress' | 'In Review' | 'Completed' | 'Overdue';
-export type TaskType = 'Development' | 'Testing' | 'Optimization' | 'Documentation' | 'Support' | 'Training' | 'Deployment' | 'Infrastructure' | 'Design' | 'Analytics' | 'Security';
+export type TaskType = 'Development' | 'Testing' | 'Optimization' | 'Documentation' | 'Support' | 'Training' | 'Deployment' | 'Infrastructure' | 'Design' | 'Analytics' | 'Security' | (string & {});
 
 export interface TaskComment {
   id: string;
@@ -197,18 +197,35 @@ export interface Project {
   documents?: ProjectDocument[];
 }
 
+export type NotificationPriority = 'Normal' | 'Important' | 'Urgent';
+
 export type NotificationEventType =
   | 'PROJECT_CREATED'
   | 'PROJECT_ASSIGNED'
   | 'PROJECT_UPDATED'
+  | 'PROJECT_DEADLINE_APPROACHING'
+  | 'PROJECT_DEADLINE_MISSED'
+  | 'PROJECT_STATUS_CHANGED'
+  | 'PROJECT_PROGRESS_CHANGED'
   | 'TASK_ASSIGNED'
+  | 'TASK_ASSIGNED_TEAM'
   | 'TASK_UPDATED'
+  | 'TASK_STATUS_CHANGED'
+  | 'TASK_REVIEW_SUBMITTED'
+  | 'TASK_COMMENT_ADDED'
+  | 'TASK_ISSUE_REPORTED'
+  | 'TASK_OVERDUE'
   | 'TASK_DUE_SOON'
   | 'TASK_COMPLETED'
   | 'MILESTONE_CREATED'
   | 'MILESTONE_DUE_SOON'
   | 'MILESTONE_COMPLETED'
   | 'MILESTONE_SUBMITTED'
+  | 'TEAM_MEMBER_ASSIGNED'
+  | 'TEAM_MEMBER_REMOVED'
+  | 'TIMESHEET_APPROVAL_REQUIRED'
+  | 'LEAVE_REQUEST_SUBMITTED'
+  | 'APPROVAL_REQUIRED'
   | string;
 
 export interface AppNotification {
@@ -217,13 +234,20 @@ export interface AppNotification {
   title: string;
   message: string;
   eventType: NotificationEventType;
+  priority?: NotificationPriority;
+  employeeId?: string;
+  employeeName?: string;
   projectId?: string;
   projectName?: string;
   taskId?: string;
   taskName?: string;
   milestoneId?: string;
   milestoneName?: string;
+  actionUrl?: string;
+  targetView?: string;
+  targetTab?: string;
   isRead: boolean;
   createdAt: string;
 }
+
 

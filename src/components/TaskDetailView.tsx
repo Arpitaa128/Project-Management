@@ -20,6 +20,7 @@ import {
   MoreVertical,
   Paperclip,
   Plus,
+  Shield,
   ThumbsUp,
   Trash2,
   User as UserIcon,
@@ -98,14 +99,20 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
     updateTaskStatus,
     deleteTask,
     addTaskComment,
+    reportTaskIssue,
     addTimesheetEntry
   } = useApp();
 
   const role = currentUser?.role || 'EMPLOYEE';
+  const isEmployee = role === 'EMPLOYEE';
   const canManage =
     role === 'ADMIN' ||
     (role === 'PROJECT_MANAGER' && project.projectManagerId === currentUser?.id);
-  const canEdit = canManage || task.assignedToId === currentUser?.id;
+  const canEdit = !isEmployee && (canManage || task.assignedToId === currentUser?.id);
+  const canReportIssue =
+    role === 'ADMIN' ||
+    role === 'PROJECT_MANAGER' ||
+    task.assignedToId === currentUser?.id;
 
   const [activeTab, setActiveTab] = useState<
     'Details' | 'Subtasks' | 'Time Logs' | 'Comments' | 'Attachments' | 'Activity'
@@ -146,6 +153,9 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
   const [isEditTaskOpen, setIsEditTaskOpen] = useState(false);
   const [isLogTimeOpen, setIsLogTimeOpen] = useState(false);
+  const [isReportIssueOpen, setIsReportIssueOpen] = useState(false);
+  const [issueSummary, setIssueSummary] = useState('');
+  const [issueSeverity, setIssueSeverity] = useState<'Medium' | 'High' | 'Urgent'>('High');
 
   // Edit Task modal form state
   const [editName, setEditName] = useState(task.name);
@@ -347,6 +357,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
   };
 
   const handleOpenEditModal = () => {
+    if (!canEdit) return;
     setEditName(task.name);
     setEditDesc(task.description || '');
     setEditType(task.type);
@@ -362,7 +373,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
 
   const handleSaveEditModal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editName.trim() || isMutating) return;
+    if (!canEdit || !editName.trim() || isMutating) return;
     setIsMutating(true);
     setErrorMsg(null);
     try {
@@ -421,6 +432,24 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
       onBackToTasks();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to delete task.');
+      setIsMutating(false);
+    }
+  };
+
+  const handleSubmitReportIssue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canReportIssue || !issueSummary.trim() || isMutating) return;
+    setErrorMsg(null);
+    setIsMutating(true);
+    try {
+      await reportTaskIssue(project.id, task.id, issueSummary.trim(), issueSeverity);
+      setIssueSummary('');
+      setIssueSeverity('High');
+      setIsReportIssueOpen(false);
+      setNotice(`Reported ${issueSeverity.toLowerCase()} issue on ${task.id} to Project Manager.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to report task issue.');
+    } finally {
       setIsMutating(false);
     }
   };
@@ -592,7 +621,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
                 <th className="py-2 px-2">Assignee</th>
                 <th className="py-2 px-2">Due Date</th>
                 <th className="py-2 px-2">Status</th>
-                <th className="py-2 px-2 text-center">Actions</th>
+                {canEdit && <th className="py-2 px-2 text-center">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -632,42 +661,40 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
                         {sub.status}
                       </span>
                     </td>
-                    <td className="py-2 px-2 text-center relative">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setOpenSubtaskMenuId((curr) => (curr === sub.id ? null : sub.id))
-                        }
-                        className="p-1 text-slate-400 hover:text-slate-700 rounded"
-                      >
-                        <MoreVertical className="w-3.5 h-3.5" />
-                      </button>
-                      {openSubtaskMenuId === sub.id && (
-                        <div className="absolute right-4 top-8 z-20 w-36 bg-white border border-slate-200 rounded-lg shadow-lg py-1 text-left">
-                          {canEdit && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  handleToggleSubtask(sub.id);
-                                  setOpenSubtaskMenuId(null);
-                                }}
-                                className="w-full px-3 py-1.5 hover:bg-slate-50 text-slate-700 text-xs"
-                              >
-                                {isDone ? 'Mark In Progress' : 'Mark Completed'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteSubtask(sub.id)}
-                                className="w-full px-3 py-1.5 hover:bg-rose-50 text-rose-600 text-xs"
-                              >
-                                Delete Subtask
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </td>
+                    {canEdit && (
+                      <td className="py-2 px-2 text-center relative">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenSubtaskMenuId((curr) => (curr === sub.id ? null : sub.id))
+                          }
+                          className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                        >
+                          <MoreVertical className="w-3.5 h-3.5" />
+                        </button>
+                        {openSubtaskMenuId === sub.id && (
+                          <div className="absolute right-4 top-8 z-20 w-36 bg-white border border-slate-200 rounded-lg shadow-lg py-1 text-left">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleToggleSubtask(sub.id);
+                                setOpenSubtaskMenuId(null);
+                              }}
+                              className="w-full px-3 py-1.5 hover:bg-slate-50 text-slate-700 text-xs"
+                            >
+                              {isDone ? 'Mark In Progress' : 'Mark Completed'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSubtask(sub.id)}
+                              className="w-full px-3 py-1.5 hover:bg-rose-50 text-rose-600 text-xs"
+                            >
+                              Delete Subtask
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -720,6 +747,27 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
       </div>
     );
   };
+
+  if (isEmployee && task.assignedToId !== currentUser?.id) {
+    return (
+      <div className="p-8 max-w-xl mx-auto mt-12 bg-white rounded-2xl border border-slate-200 text-center space-y-3 shadow-xs">
+        <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+          <Shield className="w-6 h-6" />
+        </div>
+        <h2 className="text-lg font-bold text-slate-900">Access Restricted</h2>
+        <p className="text-sm text-slate-500">
+          You can only view tasks assigned to you.
+        </p>
+        <button
+          type="button"
+          onClick={onBackToTasks}
+          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg"
+        >
+          Back to Tasks
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="px-5 py-3 max-w-[1600px] mx-auto space-y-3">
@@ -834,6 +882,17 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
             <Clock className="w-3.5 h-3.5 text-slate-500" />
             <span>Log Time</span>
           </button>
+
+          {canReportIssue && (
+            <button
+              type="button"
+              onClick={() => setIsReportIssueOpen(true)}
+              className="h-8 px-3 bg-white hover:bg-rose-50 border border-rose-200 text-rose-700 font-semibold text-xs rounded-lg inline-flex items-center gap-1.5 transition"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-500" />
+              <span>Report Issue</span>
+            </button>
+          )}
 
           {canEdit && (
             <button
@@ -1442,7 +1501,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
       )}
 
       {/* Modal: Edit Task */}
-      {isEditTaskOpen && (
+      {isEditTaskOpen && canEdit && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 border border-slate-200 shadow-xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
@@ -1727,6 +1786,70 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({
                 <span className="text-slate-800">{clientInfo?.email || '—'}</span>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Report Task Issue */}
+      {isReportIssueOpen && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 border border-slate-200 shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <h3 className="text-sm font-bold text-slate-900">Report Task Issue — {task.id}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsReportIssueOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSubmitReportIssue} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Severity</label>
+                <select
+                  value={issueSeverity}
+                  onChange={(e) => setIssueSeverity(e.target.value as 'Medium' | 'High' | 'Urgent')}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                >
+                  <option value="Medium">Medium — Needs Manager Attention</option>
+                  <option value="High">High — Blocking Progress</option>
+                  <option value="Urgent">Urgent — Critical Blocker</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Issue Summary</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={issueSummary}
+                  onChange={(e) => setIssueSummary(e.target.value)}
+                  placeholder="Describe the blocker, technical issue, or dependency delay..."
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsReportIssueOpen(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isMutating || !issueSummary.trim()}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg disabled:opacity-50"
+                >
+                  {isMutating ? 'Reporting...' : 'Report to Manager'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

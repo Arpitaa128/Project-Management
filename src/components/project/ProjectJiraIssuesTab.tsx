@@ -30,11 +30,11 @@ interface ProjectJiraIssuesTabProps {
 }
 
 const ISSUE_STATUS_STYLE: Record<string, { badge: string; label: string }> = {
-  Completed: { badge: 'bg-emerald-50 text-emerald-700', label: 'Resolved' },
-  'In Progress': { badge: 'bg-blue-50 text-blue-700', label: 'In Progress' },
-  'In Review': { badge: 'bg-violet-50 text-violet-700', label: 'In Review' },
-  Planned: { badge: 'bg-slate-100 text-slate-700', label: 'To Do' },
-  Overdue: { badge: 'bg-rose-50 text-rose-700', label: 'Blocked' }
+  Completed: { badge: 'bg-emerald-200 text-emerald-900', label: 'Resolved' },
+  'In Progress': { badge: 'bg-blue-200 text-blue-800', label: 'In Progress' },
+  'In Review': { badge: 'bg-purple-200 text-purple-800', label: 'In Review' },
+  Planned: { badge: 'bg-slate-200 text-slate-800 border border-slate-300/80', label: 'To Do' },
+  Overdue: { badge: 'bg-red-200 text-red-800', label: 'Blocked' }
 };
 
 function formatIssueDate(value?: string): string {
@@ -626,24 +626,30 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
                           const st = ISSUE_STATUS_STYLE[issue.status] || ISSUE_STATUS_STYLE.Planned;
                           const prioBadge =
                             issue.priority === 'High'
-                              ? 'bg-rose-50 text-rose-700'
+                              ? 'bg-red-200 text-red-800'
                               : issue.priority === 'Medium'
-                              ? 'bg-amber-50 text-amber-700'
-                              : 'bg-emerald-50 text-emerald-700';
+                              ? 'bg-amber-200 text-amber-800'
+                              : 'bg-emerald-200 text-emerald-800';
+
+                          const isChecked = checkedIds.includes(issue.id);
 
                           return (
                             <tr
                               key={issue.id}
                               onClick={() => setSelectedIssueId(issue.id)}
                               className={`cursor-pointer transition ${
-                                selectedIssue?.id === issue.id ? 'bg-blue-50/50' : 'hover:bg-slate-50/60'
+                                isChecked
+                                  ? 'bg-blue-50 hover:bg-blue-100/60'
+                                  : selectedIssue?.id === issue.id
+                                  ? 'bg-blue-50/50'
+                                  : 'hover:bg-slate-50/60'
                               }`}
                             >
                               {!isEmployee && (
                                 <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
                                   <input
                                     type="checkbox"
-                                    checked={checkedIds.includes(issue.id)}
+                                    checked={isChecked}
                                     onChange={(e) =>
                                       setCheckedIds((prev) =>
                                         e.target.checked ? [...prev, issue.id] : prev.filter((id) => id !== issue.id)
@@ -674,26 +680,28 @@ export const ProjectJiraIssuesTab: React.FC<ProjectJiraIssuesTabProps> = ({
                               </td>
                               <td className="py-2 px-2 whitespace-nowrap">{renderIssueTypeIcon(iType)}</td>
                               <td className="py-2 px-2 whitespace-nowrap">
-                                <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${prioBadge}`}>
+                                <span className={`inline-flex items-center justify-center px-3 py-1 rounded-none text-xs font-semibold ${prioBadge}`}>
                                   {issue.priority}
                                 </span>
                               </td>
                               <td className="py-2 px-2 whitespace-nowrap">
-                                <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${st.badge}`}>
+                                <span className={`inline-flex items-center justify-center px-3 py-1 rounded-none text-xs font-semibold ${st.badge}`}>
                                   {st.label}
                                 </span>
                               </td>
-                              <td className="py-2 px-2 whitespace-nowrap">
+                              <td className="py-3 px-3.5 whitespace-nowrap">
                                 <div className="flex items-center gap-2">
                                   <UserAvatar name={issue.assignedToName} size="xs" />
-                                  <span className="text-slate-700">{issue.assignedToName || 'Unassigned'}</span>
+                                  <span className="text-slate-900 font-medium">
+                                    {issue.assignedToName || 'Unassigned'}
+                                  </span>
                                 </div>
                               </td>
-                              <td className="py-2 px-2 text-slate-600 whitespace-nowrap">{sprint}</td>
-                              <td className="py-2 px-2 text-slate-600 tabular-nums whitespace-nowrap">
+                              <td className="py-3 px-3.5 text-slate-800 whitespace-nowrap">{sprint}</td>
+                              <td className="py-3 px-3.5 text-slate-800 tabular-nums whitespace-nowrap">
                                 {formatIssueDate(issue.dueDate)}
                               </td>
-                              <td className="py-2 px-2 text-slate-500 whitespace-nowrap tabular-nums">
+                              <td className="py-3 px-3.5 text-slate-700 whitespace-nowrap tabular-nums">
                                 {formatIssueUpdated(issue.updatedAt, issue.startDate)}
                               </td>
                             </tr>

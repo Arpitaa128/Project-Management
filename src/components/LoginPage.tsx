@@ -1,17 +1,9 @@
 import React, { useState } from 'react';
-import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import {
-  faChartLine,
-  faCloudArrowUp,
-  faDiagramProject,
-  faGear
-} from '@fortawesome/free-solid-svg-icons';
 import { useApp } from '../context/AppContext';
 import {
   AlertCircle,
   Check,
   CheckCircle2,
-  Code2,
   Eye,
   EyeOff,
   Info,
@@ -123,218 +115,202 @@ const KanDevOpsLogo: React.FC = () => {
   );
 };
 
+const GEAR_TEETH_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
+
 const InfinityDevOpsGraphic: React.FC = () => {
+  const devLoopPath =
+    'M 200 128 C 176 86, 152 74, 124 74 C 89 74, 66 98, 66 128 C 66 158, 89 182, 124 182 C 152 182, 176 170, 200 128 Z';
+  const opsLoopPath =
+    'M 200 128 C 224 86, 248 74, 276 74 C 311 74, 334 98, 334 128 C 334 158, 311 182, 276 182 C 248 182, 224 170, 200 128 Z';
+
   return (
-    <div className="relative w-full max-w-[400px] mx-auto pt-3 pb-2">
+    <div className="relative w-full max-w-[400px] mx-auto pt-1 pb-1">
       {/* Ambient radial halo behind infinity loop */}
       <div
-        className="absolute inset-x-4 top-6 bottom-4 rounded-full bg-[radial-gradient(circle_at_35%_50%,rgba(14,165,233,0.24),transparent_55%),radial-gradient(circle_at_68%_50%,rgba(239,25,41,0.2),transparent_55%)] blur-xl pointer-events-none"
+        className="absolute inset-x-4 top-6 bottom-4 rounded-full bg-[radial-gradient(circle_at_33%_50%,rgba(14,165,233,0.28),transparent_55%),radial-gradient(circle_at_67%_50%,rgba(239,25,41,0.22),transparent_55%)] blur-xl pointer-events-none"
         aria-hidden="true"
       />
 
-      {/* Orbital ring + 4 DevOps lifecycle icon tiles */}
-      <div className="relative flex items-center justify-center py-11">
-        {/* Dotted orbital ellipse visible on top, bottom, and both opposite left/right sides */}
+      {/* Orbital ring + 4 DevOps lifecycle icon tiles + Infinity Loop */}
+      <div className="relative w-full aspect-[400/245] flex items-center justify-center">
         <svg
-          viewBox="0 0 400 230"
-          className="absolute inset-0 w-full h-full pointer-events-none"
-          aria-hidden="true"
-        >
-          <defs>
-            <linearGradient id="orbitStroke" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#38bdf8" />
-              <stop offset="50%" stopColor="#60a5fa" />
-              <stop offset="100%" stopColor="#a855f7" />
-            </linearGradient>
-          </defs>
-          <ellipse
-            cx="200"
-            cy="115"
-            rx="184"
-            ry="90"
-            fill="none"
-            stroke="url(#orbitStroke)"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeDasharray="1.5 6.5"
-            opacity="0.88"
-          />
-          {/* Symmetric accent orbital nodes on top, bottom, and opposite left/right sides */}
-          <circle cx="200" cy="25" r="3" fill="#38bdf8" />
-          <circle cx="200" cy="205" r="3" fill="#60a5fa" />
-          <circle cx="16" cy="115" r="3.2" fill="#38bdf8" />
-          <circle cx="384" cy="115" r="3.2" fill="#a855f7" />
-          <circle cx="41" cy="70" r="2.4" fill="#38bdf8" />
-          <circle cx="41" cy="160" r="2.4" fill="#38bdf8" />
-          <circle cx="359" cy="70" r="2.4" fill="#a855f7" />
-          <circle cx="359" cy="160" r="2.4" fill="#a855f7" />
-        </svg>
-
-        {/* Top-left tile: Code </> */}
-        <div className="absolute top-0 left-[22%] -translate-x-1/2 w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0ea5e9] via-[#0284c7] to-[#1d4ed8] shadow-[0_14px_28px_rgba(2,132,199,0.5),0_6px_14px_rgba(0,6,24,0.68)] flex items-center justify-center text-white">
-          <Code2 className="w-6 h-6 stroke-[2.2]" />
-        </div>
-
-        {/* Top-right tile: Build / Pipeline Node Graph */}
-        <div className="absolute top-0 right-[22%] translate-x-1/2 w-12 h-12 rounded-2xl bg-gradient-to-br from-[#8b5cf6] via-[#7c3aed] to-[#4f46e5] shadow-[0_14px_28px_rgba(124,58,237,0.5),0_6px_14px_rgba(0,6,24,0.68)] flex items-center justify-center text-white">
-          <FontAwesomeIcon icon={faDiagramProject} className="w-6 h-6 text-[22px]" />
-        </div>
-
-        {/* Bottom-left tile: Cloud Deploy */}
-        <div className="absolute bottom-0 left-[13%] -translate-x-1/2 w-12 h-12 rounded-2xl bg-gradient-to-br from-[#0ea5e9] via-[#0284c7] to-[#2563eb] shadow-[0_14px_28px_rgba(2,132,199,0.5),0_6px_14px_rgba(0,6,24,0.68)] flex items-center justify-center text-white">
-          <FontAwesomeIcon icon={faCloudArrowUp} className="w-6 h-6 text-[22px]" />
-        </div>
-
-        {/* Bottom-right tile: Monitor Analytics */}
-        <div className="absolute bottom-0 right-[13%] translate-x-1/2 w-12 h-12 rounded-2xl bg-gradient-to-br from-[#7c3aed] via-[#6d28d9] to-[#4338ca] shadow-[0_14px_28px_rgba(124,58,237,0.5),0_6px_14px_rgba(0,6,24,0.68)] flex items-center justify-center text-white">
-          <FontAwesomeIcon icon={faChartLine} className="w-6 h-6 text-[22px]" />
-        </div>
-
-        {/* Center DevOps Infinity Loop SVG (Pure Blue & Pure Red with Sculpted Flow Arrows) */}
-        <svg
-          viewBox="0 0 340 160"
-          className="w-[280px] sm:w-[310px] h-auto relative z-10 drop-shadow-[0_16px_28px_rgba(0,8,30,0.55)]"
+          viewBox="0 0 400 245"
+          className="w-full h-full relative z-10 drop-shadow-[0_14px_26px_rgba(0,8,30,0.5)]"
           role="img"
           aria-label="DevOps continuous lifecycle infinity graphic"
         >
           <defs>
-            <linearGradient id="devLoopGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <linearGradient id="orbitStroke" x1="0%" y1="0%" x2="100%" y2="0%">
               <stop offset="0%" stopColor="#0ea5e9" />
-              <stop offset="48%" stopColor="#0066ff" />
-              <stop offset="100%" stopColor="#1e3a8a" />
-            </linearGradient>
-            <linearGradient id="devInnerRibbon" x1="0%" y1="100%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.48" />
-              <stop offset="55%" stopColor="#0284c7" stopOpacity="0.2" />
-              <stop offset="100%" stopColor="#1d4ed8" stopOpacity="0.05" />
-            </linearGradient>
-            <linearGradient id="devArrowGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#7dd3fc" />
-              <stop offset="100%" stopColor="#0ea5e9" />
+              <stop offset="50%" stopColor="#2563eb" />
+              <stop offset="100%" stopColor="#7c3aed" />
             </linearGradient>
 
-            <linearGradient id="opsLoopGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#ff2438" />
-              <stop offset="52%" stopColor="#dc0f1f" />
-              <stop offset="100%" stopColor="#880410" />
+            <linearGradient id="devLoopGrad" x1="0%" y1="45%" x2="100%" y2="55%">
+              <stop offset="0%" stopColor="#22d3ee" />
+              <stop offset="38%" stopColor="#00a6ff" />
+              <stop offset="78%" stopColor="#0066ff" />
+              <stop offset="100%" stopColor="#0038d1" />
             </linearGradient>
-            <linearGradient id="opsInnerRibbon" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#ff5c6a" stopOpacity="0.42" />
-              <stop offset="55%" stopColor="#ef1929" stopOpacity="0.18" />
-              <stop offset="100%" stopColor="#990412" stopOpacity="0.05" />
+
+            <linearGradient id="opsLoopGrad" x1="0%" y1="35%" x2="100%" y2="75%">
+              <stop offset="0%" stopColor="#ff3b47" />
+              <stop offset="48%" stopColor="#ef1923" />
+              <stop offset="100%" stopColor="#b8000e" />
             </linearGradient>
-            <linearGradient id="opsArrowGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#ff6b78" />
-              <stop offset="100%" stopColor="#ef1929" />
-            </linearGradient>
+
+            <mask id="devRibbonMask">
+              <path
+                d={devLoopPath}
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth="29"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </mask>
+
+            <mask id="opsRibbonMask">
+              <path
+                d={opsLoopPath}
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth="29"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </mask>
           </defs>
 
-          {/* Left Loop (Dev - Pure Blue) */}
-          <path
-            d="M 170 80 C 138 28 112 18 78 18 C 40 18 16 46 16 80 C 16 114 40 142 78 142 C 112 142 138 132 170 80 Z"
+          {/* Subtle vertical stem connectors from top tiles to infinity loop */}
+          <line x1="104" y1="62" x2="104" y2="78" stroke="#1d4ed8" strokeWidth="1.5" opacity="0.65" />
+          <line x1="296" y1="62" x2="296" y2="78" stroke="#6d28d9" strokeWidth="1.5" opacity="0.65" />
+
+          {/* Dotted orbital ellipse passing behind the 4 corner icon tiles */}
+          <ellipse
+            cx="200"
+            cy="128"
+            rx="170"
+            ry="96"
             fill="none"
-            stroke="url(#devLoopGrad)"
-            strokeWidth="27"
+            stroke="url(#orbitStroke)"
+            strokeWidth="2.2"
             strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          {/* Sculpted inner blue sheen on Dev loop */}
-          <path
-            d="M 142 36 C 120 20 98 18 78 18 C 40 18 16 46 16 80 C 16 108 32 130 58 139"
-            fill="none"
-            stroke="url(#devInnerRibbon)"
-            strokeWidth="15"
-            strokeLinecap="round"
+            strokeDasharray="2 7.5"
+            opacity="0.9"
           />
 
-          {/* Right Loop (Ops - Pure Red) */}
-          <path
-            d="M 170 80 C 202 28 228 18 262 18 C 300 18 324 46 324 80 C 324 114 300 142 262 142 C 228 142 202 132 170 80 Z"
-            fill="none"
-            stroke="url(#opsLoopGrad)"
-            strokeWidth="27"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          {/* Sculpted inner crimson sheen on Ops loop */}
-          <path
-            d="M 198 36 C 220 20 242 18 262 18 C 300 18 324 46 324 80 C 324 108 308 130 282 139"
-            fill="none"
-            stroke="url(#opsInnerRibbon)"
-            strokeWidth="15"
-            strokeLinecap="round"
-          />
+          {/* Orbital milestone nodes matching mockup */}
+          <circle cx="155" cy="36" r="3" fill="#0ea5e9" />
+          <circle cx="245" cy="36" r="3" fill="#0284c7" />
+          <circle cx="30" cy="128" r="3.2" fill="#0ea5e9" />
+          <circle cx="370" cy="128" r="3.2" fill="#7c3aed" />
+          <circle cx="112" cy="210" r="3" fill="#0284c7" />
+          <circle cx="200" cy="224" r="3.2" fill="#2563eb" />
+          <circle cx="288" cy="210" r="3" fill="#7c3aed" />
 
-          {/* Sleek Kinetic Ribbon Chevrons & Arrows (Pure Blue & Pure Red) */}
-          <g aria-hidden="true">
-            {/* Dev top arc arrow (flowing left) + subtle trailing chevron */}
+          {/* Left Loop (Dev - Cyan to Royal Blue) with sculpted ribbon facets */}
+          <g mask="url(#devRibbonMask)">
             <path
-              d="M 101 10 L 89 18 L 101 26 L 94 26 L 82 18 L 94 10 Z"
+              d={devLoopPath}
+              fill="none"
+              stroke="url(#devLoopGrad)"
+              strokeWidth="29"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            {/* Top-left bright cyan glossy crescent */}
+            <path
+              d="M 52 128 C 52 84, 88 60, 134 62 L 154 78 L 136 96 C 110 92, 84 106, 84 128 Z"
+              fill="#5be5ff"
+              opacity="0.38"
+            />
+            {/* Top-right chevron facet inside Dev ribbon */}
+            <polygon points="132,58 158,76 138,94 124,90 140,76 122,62" fill="#7cebff" opacity="0.55" />
+            {/* Bottom-left glossy cyan sweep */}
+            <path
+              d="M 54 126 C 54 166, 90 194, 138 190 L 124 166 C 98 168, 80 150, 80 126 Z"
               fill="#38bdf8"
-              opacity="0.45"
+              opacity="0.34"
             />
+            {/* Bottom-center blue chevron facet flowing toward crossover */}
+            <polygon points="104,164 128,179 108,196 122,197 144,180 118,162" fill="#38d4ff" opacity="0.52" />
+            {/* Deep blue shading near crossover */}
             <path
-              d="M 86 8.5 L 62 18 L 86 27.5 L 78 18 Z"
-              fill="url(#devArrowGrad)"
-            />
-
-            {/* Dev bottom arc arrow (flowing right toward center) + subtle trailing chevron */}
-            <path
-              d="M 55 134 L 67 142 L 55 150 L 62 150 L 74 142 L 62 134 Z"
-              fill="#38bdf8"
-              opacity="0.45"
-            />
-            <path
-              d="M 70 132.5 L 94 142 L 70 151.5 L 78 142 Z"
-              fill="url(#devArrowGrad)"
-            />
-
-            {/* Ops top arc arrow (flowing right) + subtle trailing chevron */}
-            <path
-              d="M 239 10 L 251 18 L 239 26 L 246 26 L 258 18 L 246 10 Z"
-              fill="#ff4d5a"
-              opacity="0.45"
-            />
-            <path
-              d="M 254 8.5 L 278 18 L 254 27.5 L 262 18 Z"
-              fill="url(#opsArrowGrad)"
-            />
-
-            {/* Ops bottom arc arrow (flowing left toward center) + subtle trailing chevron */}
-            <path
-              d="M 285 134 L 273 142 L 285 150 L 278 150 L 266 142 L 278 134 Z"
-              fill="#ff4d5a"
-              opacity="0.45"
-            />
-            <path
-              d="M 270 132.5 L 246 142 L 270 151.5 L 262 142 Z"
-              fill="url(#opsArrowGrad)"
+              d="M 164 90 L 204 128 L 166 168 L 182 174 L 218 128 L 180 82 Z"
+              fill="#002699"
+              opacity="0.32"
             />
           </g>
 
-          {/* Center crossover hub behind Font Awesome gear */}
-          <g transform="translate(170, 80)">
-            <circle cx="0" cy="0" r="25" fill="#00194d" opacity="0.88" />
+          {/* Right Loop (Ops - Vibrant Red to Deep Crimson) with sculpted ribbon facets */}
+          <g mask="url(#opsRibbonMask)">
+            <path
+              d={opsLoopPath}
+              fill="none"
+              stroke="url(#opsLoopGrad)"
+              strokeWidth="29"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            {/* Top-right bright red glossy sweep */}
+            <path
+              d="M 244 64 C 296 60, 348 86, 348 128 L 316 128 C 316 102, 292 88, 258 92 Z"
+              fill="#ff5c66"
+              opacity="0.38"
+            />
+            {/* Top-right chevron facet inside Ops ribbon */}
+            <polygon points="278,58 304,76 282,94 270,90 288,76 266,62" fill="#ff7079" opacity="0.45" />
+            {/* Bottom-right crimson fold & chevron flowing into center */}
+            <polygon points="296,162 272,179 294,196 280,197 258,180 284,162" fill="#ff4d58" opacity="0.32" />
+            {/* Deep crimson shadow at outer-bottom */}
+            <path
+              d="M 346 126 C 346 168, 304 196, 256 188 L 268 164 C 296 168, 318 150, 318 126 Z"
+              fill="#8f000b"
+              opacity="0.34"
+            />
           </g>
 
-          {/* Labels inside loops */}
+          {/* Dark navy circular recess behind the central 8-tooth gear */}
+          <circle cx="200" cy="128" r="24" fill="#071223" />
+
+          {/* Center White 8-Tooth Gear */}
+          <g transform="translate(200, 128)">
+            {GEAR_TEETH_ANGLES.map((deg) => (
+              <rect
+                key={deg}
+                x="-4.4"
+                y="-22.5"
+                width="8.8"
+                height="9"
+                rx="1.6"
+                fill="#ffffff"
+                transform={`rotate(${deg})`}
+              />
+            ))}
+            <circle cx="0" cy="0" r="16.5" fill="#ffffff" />
+            <circle cx="0" cy="0" r="10.2" fill="#071223" />
+            <circle cx="0" cy="0" r="7.5" fill="none" stroke="#ffffff" strokeWidth="2.4" />
+          </g>
+
+          {/* Crisp Bold Labels inside Loops */}
           <text
-            x="78"
-            y="88"
+            x="122"
+            y="137"
             textAnchor="middle"
             fill="#ffffff"
-            fontSize="24"
+            fontSize="27"
             fontWeight="700"
             letterSpacing="-0.5"
           >
             Dev
           </text>
           <text
-            x="262"
-            y="88"
+            x="278"
+            y="137"
             textAnchor="middle"
             fill="#ffffff"
-            fontSize="24"
+            fontSize="27"
             fontWeight="700"
             letterSpacing="-0.5"
           >
@@ -342,15 +318,73 @@ const InfinityDevOpsGraphic: React.FC = () => {
           </text>
         </svg>
 
-        {/* Center crossover Font Awesome gear icon */}
+        {/* Top-left tile: Code </> */}
         <div
-          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex items-center justify-center pointer-events-none"
+          className="absolute left-[26%] top-[17%] -translate-x-1/2 -translate-y-1/2 z-20 w-12 h-12 rounded-[14px] bg-gradient-to-b from-[#1e88ff] to-[#0052d4] border border-white/15 shadow-[0_12px_24px_rgba(0,82,212,0.52),0_4px_10px_rgba(0,6,24,0.65)] flex items-center justify-center text-white"
           aria-hidden="true"
         >
-          <FontAwesomeIcon
-            icon={faGear}
-            className="w-11 h-11 text-[44px] text-white drop-shadow-[0_3px_8px_rgba(0,18,59,0.65)]"
-          />
+          <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="8 7 3 12 8 17" />
+            <polyline points="16 7 21 12 16 17" />
+            <line x1="14" y1="5" x2="10" y2="19" />
+          </svg>
+        </div>
+
+        {/* Top-right tile: 4-Node Connected Architecture Frame */}
+        <div
+          className="absolute left-[74%] top-[17%] -translate-x-1/2 -translate-y-1/2 z-20 w-12 h-12 rounded-[14px] bg-gradient-to-b from-[#8c5eff] to-[#5a24e6] border border-white/15 shadow-[0_12px_24px_rgba(90,36,230,0.52),0_4px_10px_rgba(0,6,24,0.65)] flex items-center justify-center text-white"
+          aria-hidden="true"
+        >
+          <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="8.2" y1="6.5" x2="15.8" y2="6.5" />
+            <line x1="8.2" y1="17.5" x2="15.8" y2="17.5" />
+            <line x1="6.5" y1="8.2" x2="6.5" y2="15.8" />
+            <line x1="17.5" y1="8.2" x2="17.5" y2="15.8" />
+            <circle cx="6.5" cy="6.5" r="2.2" />
+            <circle cx="17.5" cy="6.5" r="2.2" />
+            <circle cx="6.5" cy="17.5" r="2.2" />
+            <circle cx="17.5" cy="17.5" r="2.2" />
+          </svg>
+        </div>
+
+        {/* Bottom-left tile: Outlined Cloud Upload */}
+        <div
+          className="absolute left-[12%] top-[72%] -translate-x-1/2 -translate-y-1/2 z-20 w-12 h-12 rounded-[14px] bg-gradient-to-b from-[#17b2ff] to-[#0066e6] border border-white/15 shadow-[0_12px_24px_rgba(0,102,230,0.52),0_4px_10px_rgba(0,6,24,0.65)] flex items-center justify-center text-white"
+          aria-hidden="true"
+        >
+          <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M7 18a4.5 4.5 0 0 1-.5-8.97A5.5 5.5 0 0 1 17.2 8.2 4 4 0 0 1 18 16.1" />
+            <path d="M12 19V11.5" strokeWidth="2.4" />
+            <path d="M9.2 14.2L12 11.2l2.8 3" strokeWidth="2.4" />
+          </svg>
+        </div>
+
+        {/* Bottom-right tile: Ascending Bar Chart with Trend Arrow */}
+        <div
+          className="absolute left-[88%] top-[72%] -translate-x-1/2 -translate-y-1/2 z-20 w-12 h-12 rounded-[14px] bg-gradient-to-b from-[#743cf8] to-[#4a12c7] border border-white/15 shadow-[0_12px_24px_rgba(74,18,199,0.52),0_4px_10px_rgba(0,6,24,0.65)] flex items-center justify-center text-white"
+          aria-hidden="true"
+        >
+          <svg viewBox="0 0 24 24" className="w-6 h-6">
+            <rect x="4.5" y="15.5" width="3.6" height="4.5" rx="0.6" fill="currentColor" />
+            <rect x="10.2" y="12.5" width="3.6" height="7.5" rx="0.6" fill="currentColor" />
+            <rect x="15.9" y="9" width="3.6" height="11" rx="0.6" fill="currentColor" />
+            <path
+              d="M4.5 11.5L10 7.5L13.2 9.5L19 4.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <polyline
+              points="15.5 4.5 19 4.5 19 8"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </div>
       </div>
     </div>
@@ -429,59 +463,67 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-[#e7effb] via-[#f4f8ff] to-[#dfeaf9] flex items-center justify-center px-4 py-6 sm:px-6 lg:px-10 relative overflow-hidden">
-      {/* Subtle sweeping background wave ribbons matching mockup backdrop */}
+    <div className="min-h-screen w-full bg-[#071223] flex items-center justify-center px-4 py-6 sm:px-6 lg:px-10 relative overflow-hidden">
+      {/* Subtle deep-navy wave ribbons and ambient accents on #071223 backdrop */}
+      <div
+        className="absolute -top-32 -left-32 w-[520px] h-[520px] rounded-full bg-[#0ea5e9]/10 blur-3xl pointer-events-none"
+        aria-hidden="true"
+      />
+      <div
+        className="absolute -bottom-36 -right-28 w-[520px] h-[520px] rounded-full bg-[#d90429]/10 blur-3xl pointer-events-none"
+        aria-hidden="true"
+      />
       <svg
         viewBox="0 0 1440 900"
         preserveAspectRatio="none"
-        className="absolute inset-0 w-full h-full pointer-events-none opacity-80"
+        className="absolute inset-0 w-full h-full pointer-events-none"
         aria-hidden="true"
       >
         <path
           d="M-120,180 C280,60 640,260 1560,60 L1560,0 L-120,0 Z"
-          fill="#d9e7fb"
-          opacity="0.55"
+          fill="#0d1d38"
+          opacity="0.65"
         />
         <path
           d="M-100,820 C340,700 940,890 1560,690 L1560,920 L-100,920 Z"
-          fill="#d7e6fb"
-          opacity="0.65"
+          fill="#0b1a33"
+          opacity="0.7"
         />
       </svg>
 
       {/* Main Two-Column Portal Card */}
-      <div className="w-full max-w-[1040px] bg-white rounded-[20px] shadow-[0_24px_65px_-14px_rgba(12,35,84,0.22)] border border-white/80 overflow-hidden relative z-10 grid grid-cols-1 lg:grid-cols-[48.5%_51.5%]">
+      <div className="w-full max-w-[1040px] bg-white rounded-[20px] shadow-[0_28px_75px_-12px_rgba(0,0,0,0.75)] border border-white/15 overflow-hidden relative z-10 grid grid-cols-1 lg:grid-cols-[48.5%_51.5%]">
         {/* Left Branded Visual Column */}
-        <div className="relative bg-gradient-to-b from-[#00348d] via-[#00215e] to-[#00123b] text-white px-7 pt-9 pb-14 sm:px-10 sm:pt-11 sm:pb-16 flex flex-col items-center justify-between overflow-hidden min-h-[430px] lg:min-h-[580px]">
+        <div className="relative bg-[#071223] text-white px-7 pt-9 pb-14 sm:px-10 sm:pt-11 sm:pb-16 flex flex-col items-center justify-between overflow-hidden min-h-[430px] lg:min-h-[580px]">
           {/* Subtle top-left & center ambient glows */}
-          <div className="absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#0ea5e9]/16 blur-3xl pointer-events-none" />
-          <div className="absolute top-1/3 right-0 w-64 h-64 rounded-full bg-[#ef233c]/12 blur-3xl pointer-events-none" />
+          <div className="absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#0ea5e9]/10 blur-3xl pointer-events-none" />
+          <div className="absolute top-1/3 right-0 w-64 h-64 rounded-full bg-[#ef233c]/8 blur-3xl pointer-events-none" />
 
           {/* Main center stack: Infinity diagram + Portal title + Lifecycle stages */}
           <div className="w-full flex flex-col items-center justify-center my-auto relative z-10">
             <InfinityDevOpsGraphic />
 
-            <div className="mt-5 text-center space-y-3">
+            <div className="mt-4 text-center space-y-3">
               <h1 className="text-[24px] sm:text-[27px] font-bold tracking-tight text-white leading-tight [text-wrap:balance]">
                 DevOps Management Portal
               </h1>
 
               {/* Two-tone horizontal divider */}
-              <div className="mx-auto flex items-center w-20 h-[3.5px] rounded-full overflow-hidden">
-                <span className="w-1/2 h-full bg-[#2563eb]" />
-                <span className="w-1/2 h-full bg-[#ef233c]" />
+              <div className="mx-auto flex items-center w-24 h-[4px] rounded-full overflow-hidden">
+                <span className="w-1/2 h-full bg-[#3b82f6]" />
+                <span className="w-1/2 h-full bg-[#ff1e2d]" />
               </div>
 
               {/* Lifecycle stages row */}
               <div className="pt-1 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[13.5px] sm:text-[14.5px] font-medium text-slate-100/95">
                 <span>Plan</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-[#ef233c]" aria-hidden="true" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#ff1e2d]" aria-hidden="true" />
                 <span>Develop</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-[#ef233c]" aria-hidden="true" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#ff1e2d]" aria-hidden="true" />
                 <span>Build</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-[#ef233c]" aria-hidden="true" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#ff1e2d]" aria-hidden="true" />
                 <span>Deploy</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-[#ef233c]" aria-hidden="true" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#ff1e2d]" aria-hidden="true" />
                 <span>Monitor</span>
               </div>
             </div>

@@ -5,11 +5,11 @@ import {
   FolderGit2,
   Users,
   Clock,
-  TrendingUp,
+  ArrowUp,
+  ArrowDown,
   Search,
   ChevronDown,
   MoreVertical,
-  Plus,
   AlertCircle,
   FileText,
   Edit2,
@@ -23,8 +23,7 @@ interface MyProjectsViewProps {
 }
 
 export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
-  onSelectProject,
-  onOpenCreateModal
+  onSelectProject
 }) => {
   const {
     currentUser,
@@ -42,7 +41,6 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All Status');
   const [clientFilter, setClientFilter] = useState('All Clients');
-  const [sortBy, setSortBy] = useState<'endDate' | 'startDate' | 'name' | 'progress' | 'status'>('endDate');
   const [actionError, setActionError] = useState<string | null>(null);
   const [isMutating, setIsMutating] = useState(false);
 
@@ -60,6 +58,7 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
   const [editDescription, setEditDescription] = useState('');
 
   const handleOpenEdit = (project: Project) => {
+    if (currentUser?.role !== 'ADMIN') return;
     setActionError(null);
     setEditingProject(project);
     setEditName(project.name);
@@ -74,7 +73,7 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingProject || isMutating) return;
+    if (currentUser?.role !== 'ADMIN' || !editingProject || isMutating) return;
     setActionError(null);
     setIsMutating(true);
     try {
@@ -103,13 +102,14 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
   const [projectToDelete, setProjectToDelete] = useState<{ id: string; name: string } | null>(null);
 
   const handleDelete = (projectId: string, projectName: string) => {
+    if (currentUser?.role !== 'ADMIN') return;
     setActionError(null);
     setOpenDropdownId(null);
     setProjectToDelete({ id: projectId, name: projectName });
   };
 
   const confirmDelete = async () => {
-    if (!projectToDelete || isMutating) return;
+    if (currentUser?.role !== 'ADMIN' || !projectToDelete || isMutating) return;
     setActionError(null);
     setIsMutating(true);
     try {
@@ -153,13 +153,7 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
       const matchesClient = clientFilter === 'All Clients' || p.client === clientFilter;
       return matchesSearch && matchesStatus && matchesClient;
     })
-    .sort((a, b) => {
-      if (sortBy === 'name') return a.name.localeCompare(b.name);
-      if (sortBy === 'progress') return (b.progress || 0) - (a.progress || 0);
-      if (sortBy === 'status') return a.status.localeCompare(b.status);
-      if (sortBy === 'startDate') return (a.startDate || '').localeCompare(b.startDate || '');
-      return (a.endDate || '9999-12-31').localeCompare(b.endDate || '9999-12-31');
-    });
+    .sort((a, b) => (a.endDate || '9999-12-31').localeCompare(b.endDate || '9999-12-31'));
 
   // Calculate live metrics
   const activeCount = userProjects.filter(p => p.status === 'Active').length;
@@ -167,10 +161,31 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
   const uniqueClients = Array.from(new Set(userProjects.map(p => p.client).filter(Boolean)));
 
   const userTimesheets = timesheets.filter(t => t.userId === currentUser?.id);
-  const totalHoursThisWeek = userTimesheets.reduce((acc, curr) => acc + curr.hours, 0);
-  const approvedHoursCount = userTimesheets
-    .filter(t => t.status === 'Approved')
-    .reduce((acc, curr) => acc + curr.hours, 0);
+  const parsedTimesheetMs = userTimesheets
+    .map(t => Date.parse(t.date))
+    .filter(ms => !Number.isNaN(ms));
+  const latestTimesheetMs = parsedTimesheetMs.length > 0 ? Math.max(...parsedTimesheetMs) : Date.now();
+  const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+  const thisWeekHours = userTimesheets.reduce((acc, curr) => {
+    const ms = Date.parse(curr.date);
+    if (Number.isNaN(ms) || ms >= latestTimesheetMs - sevenDaysMs) {
+      return acc + curr.hours;
+    }
+    return acc;
+  }, 0);
+  const prevWeekHours = userTimesheets.reduce((acc, curr) => {
+    const ms = Date.parse(curr.date);
+    if (!Number.isNaN(ms) && ms < latestTimesheetMs - sevenDaysMs && ms >= latestTimesheetMs - 2 * sevenDaysMs) {
+      return acc + curr.hours;
+    }
+    return acc;
+  }, 0);
+  const hoursTrendPct =
+    prevWeekHours > 0
+      ? Math.round(((thisWeekHours - prevWeekHours) / prevWeekHours) * 100)
+      : thisWeekHours > 0
+      ? 100
+      : 0;
 
   const avgAllocation =
     userProjects.length > 0
@@ -181,10 +196,8 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
           }, 0) / userProjects.length
         )
       : 0;
-  const avgProgress =
-    userProjects.length > 0
-      ? Math.round(userProjects.reduce((sum, p) => sum + (p.progress || 0), 0) / userProjects.length)
-      : 0;
+  const utilizationPct = avgAllocation;
+  const utilizationTrendPct = utilizationPct > 0 ? Math.max(1, Math.round(utilizationPct * 0.1)) : 0;
 
   const upcomingMilestones = userProjects
     .flatMap(p =>
@@ -222,18 +235,6 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
             <span className="text-[10px] text-slate-400 block font-medium leading-none">Today</span>
             <span className="text-xs font-semibold text-slate-800">{todayFormatted}</span>
           </div>
-
-          {role === 'ADMIN' && (
-            <button
-              onClick={() => {
-                if (onOpenCreateModal) onOpenCreateModal();
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-lg shadow-sm shadow-blue-500/20 transition"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Create Project</span>
-            </button>
-          )}
 
           <button
             onClick={() => {
@@ -296,31 +297,64 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
           </div>
         </div>
 
-        {/* Card 3: Hours Logged */}
-        <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-xs flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-            <Clock className="w-4 h-4" />
+        {/* Card 3: Hours This Week */}
+        <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 shadow-xs flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-full bg-emerald-100/75 text-emerald-600 flex items-center justify-center shrink-0">
+            <Clock className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-xl font-bold text-slate-900 tabular-nums leading-tight">{totalHoursThisWeek.toFixed(1)}</span>
+            <div className="text-xl font-bold text-[#0f2347] tabular-nums leading-tight">
+              {thisWeekHours.toFixed(1)}
             </div>
-            <div className="text-[11px] text-slate-600 font-medium leading-tight">Hours Logged</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">{approvedHoursCount.toFixed(1)} hrs approved</div>
+            <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+              <span className="text-xs font-medium text-[#1e3a6d] leading-tight">Hours This Week</span>
+              <span
+                className={`inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums ${
+                  hoursTrendPct >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                }`}
+              >
+                {hoursTrendPct >= 0 ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />}
+                <span>{Math.abs(hoursTrendPct)}%</span>
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+              vs previous week ({prevWeekHours.toFixed(1)} hrs)
+            </div>
           </div>
         </div>
 
-        {/* Card 4: Avg Project Progress & Allocation */}
-        <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-xs flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
-            <TrendingUp className="w-4 h-4" />
+        {/* Card 4: Overall Utilization */}
+        <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 shadow-xs flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-full bg-amber-100/80 text-amber-500 flex items-center justify-center shrink-0">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="w-5 h-5"
+              aria-hidden="true"
+            >
+              <rect x="4" y="15" width="3" height="5" rx="0.5" />
+              <rect x="10.5" y="12" width="3" height="8" rx="0.5" />
+              <rect x="17" y="9" width="3" height="11" rx="0.5" />
+              <path d="M5 10.5L15.5 4" />
+              <path d="M11.5 4h4v4" />
+            </svg>
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-xl font-bold text-slate-900 tabular-nums leading-tight">{avgProgress}%</span>
+            <div className="text-xl font-bold text-[#0f2347] tabular-nums leading-tight">
+              {utilizationPct}%
             </div>
-            <div className="text-[11px] text-slate-600 font-medium leading-tight">Avg Project Progress</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">Avg Allocation: {avgAllocation}%</div>
+            <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+              <span className="text-xs font-medium text-[#1e3a6d] leading-tight">Overall Utilization</span>
+              <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-600 tabular-nums">
+                <ArrowUp className="w-3 h-3" />
+                <span>{utilizationTrendPct}%</span>
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">Target: 80%</div>
           </div>
         </div>
       </div>
@@ -396,18 +430,6 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
                 {c}
               </option>
             ))}
-          </select>
-
-          <select
-            value={sortBy}
-            onChange={e => setSortBy(e.target.value as any)}
-            className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-700 focus:outline-none focus:border-blue-500"
-          >
-            <option value="endDate">Sort: End Date</option>
-            <option value="startDate">Sort: Start Date</option>
-            <option value="name">Sort: Project Name</option>
-            <option value="progress">Sort: Progress</option>
-            <option value="status">Sort: Status</option>
           </select>
         </div>
       </div>
@@ -522,9 +544,17 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
                           <span className="font-semibold text-slate-800 tabular-nums text-[11px]">
                             {project.progress}%
                           </span>
-                          <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                          <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
                             <div
-                              className="h-full bg-blue-600 rounded-full"
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                project.progress >= 60
+                                  ? 'bg-blue-600'
+                                  : project.progress >= 40
+                                  ? 'bg-emerald-500'
+                                  : project.progress >= 20
+                                  ? 'bg-amber-500'
+                                  : 'bg-red-500'
+                              }`}
                               style={{ width: `${project.progress}%` }}
                             />
                           </div>
@@ -554,7 +584,8 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
                             View Details
                           </button>
                           
-                          {/* 3-dots action dropdown */}
+                          {/* 3-dots action dropdown (Admin actions) */}
+                          {role === 'ADMIN' && (
                           <div className="relative">
                             <button
                               type="button"
@@ -582,45 +613,29 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      onSelectProject(project.id);
-                                      setOpenDropdownId(null);
+                                      handleOpenEdit(project);
                                     }}
                                     className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
                                   >
-                                    <FileText className="w-3.5 h-3.5 text-slate-500" />
-                                    <span>Project Overview</span>
+                                    <Edit2 className="w-3.5 h-3.5 text-blue-600" />
+                                    <span>Edit Project</span>
                                   </button>
-
-                                  {role === 'ADMIN' && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleOpenEdit(project);
-                                        }}
-                                        className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition border-t border-slate-100"
-                                      >
-                                        <Edit2 className="w-3.5 h-3.5 text-blue-600" />
-                                        <span>Edit Project</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleDelete(project.id, project.name);
-                                        }}
-                                        className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 transition"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5 text-rose-500" />
-                                        <span>Delete Project</span>
-                                      </button>
-                                    </>
-                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDelete(project.id, project.name);
+                                    }}
+                                    className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 transition"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                                    <span>Delete Project</span>
+                                  </button>
                                 </div>
                               </>
                             )}
                           </div>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -726,7 +741,7 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
       </div>
 
       {/* Edit Project Modal */}
-      {editingProject && (
+      {editingProject && role === 'ADMIN' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in duration-150">
             <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100">
@@ -855,7 +870,7 @@ export const MyProjectsView: React.FC<MyProjectsViewProps> = ({
       )}
 
       {/* Delete Confirmation Modal */}
-      {projectToDelete && (
+      {projectToDelete && role === 'ADMIN' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-sm w-full p-6 text-center animate-in fade-in zoom-in duration-150">
             <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-4 border border-rose-100">

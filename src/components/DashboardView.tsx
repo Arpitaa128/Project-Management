@@ -365,7 +365,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onSele
         </div>
       </div>
 
-      {/*  Workforce Summary Strip */}
+      {/* Live Operations & Workforce Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div
           onClick={() => onNavigate('my_projects')}
@@ -542,9 +542,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onSele
                             <span>Progress</span>
                             <span className="tabular-nums">{computedProgress}%</span>
                           </div>
-                          <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                          <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
                             <div
-                              className="h-full bg-blue-600 rounded-full transition-all duration-300"
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                computedProgress >= 60
+                                  ? 'bg-blue-600'
+                                  : computedProgress >= 40
+                                  ? 'bg-emerald-500'
+                                  : computedProgress >= 20
+                                  ? 'bg-amber-500'
+                                  : 'bg-red-500'
+                              }`}
                               style={{ width: `${computedProgress}%` }}
                             />
                           </div>
@@ -760,14 +768,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onSele
                         <span>•</span>
                         <span className="shrink-0">{act.timestamp}</span>
                       </div>
-                </div>
+                    </div>
                   </div>
                 ))}
-         </div>
+              </div>
             )}
-         </div>
-    </div>
+          </div>
+        </div>
       </div>
-  </div>
+    </div>
   );
 };

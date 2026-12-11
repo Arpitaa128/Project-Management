@@ -176,6 +176,7 @@ export const TimesheetView: React.FC = () => {
     updateTimesheetEntry,
     deleteTimesheetEntry,
     updateTimesheetStatus,
+    submitTimesheetsForApproval,
     canApproveTimesheets
   } = useApp();
 
@@ -188,7 +189,6 @@ export const TimesheetView: React.FC = () => {
   // Modals & inline multi-task add
   const [isEntryModalOpen, setIsEntryModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TimesheetEntry | null>(null);
-  const [editingDayIso, setEditingDayIso] = useState<string | null>(null);
   const [inlineAddProjectId, setInlineAddProjectId] = useState<string | null>(null);
   const [inlineTaskInput, setInlineTaskInput] = useState('');
   const [isApprovalsOpen, setIsApprovalsOpen] = useState(false);
@@ -759,6 +759,7 @@ export const TimesheetView: React.FC = () => {
       return;
     }
     submittable.forEach((e) => updateTimesheetStatus(e.id, 'Submitted'));
+    void submitTimesheetsForApproval(submittable, weekRangeLabel);
     showNotice('success', `Submitted ${submittable.length} timesheet ${submittable.length === 1 ? 'entry' : 'entries'} for approval.`);
   };
 
@@ -1127,15 +1128,10 @@ export const TimesheetView: React.FC = () => {
                   {weekDays.map((day) => (
                     <th
                       key={day.iso}
-                      onClick={() => setEditingDayIso(day.iso)}
-                      title={`Click to edit entries for ${day.fullDate}`}
-                      className="py-1.5 px-1.5 text-center font-semibold w-[88px] cursor-pointer hover:bg-blue-50/70 group transition"
+                      className="py-1.5 px-1.5 text-center font-semibold w-[88px]"
                     >
-                      <div className="text-slate-700 inline-flex items-center justify-center gap-1 group-hover:text-blue-700">
-                        <span>{day.dayShort}</span>
-                        <Pencil className="w-2.5 h-2.5 text-slate-400 group-hover:text-blue-600 transition" />
-                      </div>
-                      <div className="text-[10px] font-medium text-slate-500 tabular-nums group-hover:text-blue-600">
+                      <div className="text-slate-700">{day.dayShort}</div>
+                      <div className="text-[10px] font-medium text-slate-500 tabular-nums">
                         {day.dateShort}
                       </div>
                     </th>
@@ -1326,6 +1322,17 @@ export const TimesheetView: React.FC = () => {
                 </tr>
               </tbody>
             </table>
+          </div>
+
+          <div className="flex items-center">
+            <button
+              type="button"
+              onClick={() => openAddModal()}
+              className="h-8 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-lg inline-flex items-center gap-1.5 shadow-xs transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Task</span>
+            </button>
           </div>
         </div>
       ) : (
@@ -1941,13 +1948,9 @@ export const TimesheetView: React.FC = () => {
             <div className="flex items-center justify-between mb-4 shrink-0">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  {editingEntry ? 'Edit Timesheet Entry' : 'Add Multiple Tasks to Timesheet'}
+                  {editingEntry ? 'Edit Timesheet Entry' : 'Add Tasks to Timesheet'}
                 </h3>
-                {!editingEntry && (
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Select existing project tasks or add multiple custom tasks at once. Leave hours at 0 to fill later in the grid.
-                  </p>
-                )}
+               
               </div>
               <button
                 type="button"
@@ -2098,54 +2101,6 @@ export const TimesheetView: React.FC = () => {
                     </select>
                   </div>
 
-                  {/* Quick-select multiple tasks from project DB */}
-                  {selectedModalProject && selectedModalProject.tasks.length > 0 && (
-                    <div>
-                      <div className="text-xs font-semibold text-slate-700 mb-1.5">
-                        Quick-Add Project Tasks (Click to add multiple)
-                      </div>
-                      <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-2 bg-slate-50 rounded-lg border border-slate-200">
-                        {selectedModalProject.tasks.map((t) => {
-                          const alreadyAdded = multiTaskDrafts.some(
-                            (d) => d.taskId === t.id || d.taskName.trim().toLowerCase() === t.name.toLowerCase()
-                          );
-                          return (
-                            <button
-                              key={t.id}
-                              type="button"
-                              onClick={() => {
-                                if (alreadyAdded) return;
-                                setMultiTaskDrafts((prev) => {
-                                  const emptyIdx = prev.findIndex((d) => !d.taskName.trim());
-                                  if (emptyIdx !== -1) {
-                                    const copy = [...prev];
-                                    copy[emptyIdx] = { ...copy[emptyIdx], taskId: t.id, taskName: t.name };
-                                    return copy;
-                                  }
-                                  return [
-                                    ...prev,
-                                    {
-                                      ...createBlankDraft(modalDate),
-                                      taskId: t.id,
-                                      taskName: t.name
-                                    }
-                                  ];
-                                });
-                              }}
-                              className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition inline-flex items-center gap-1 ${
-                                alreadyAdded
-                                  ? 'bg-blue-50 border-blue-200 text-blue-700'
-                                  : 'bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-600'
-                              }`}
-                            >
-                              {alreadyAdded ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                              <span>{t.name}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 {/* Multiple Task Draft Rows */}
@@ -2238,8 +2193,7 @@ export const TimesheetView: React.FC = () => {
                     type="submit"
                     className="flex-1 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-lg transition"
                   >
-                    Add {multiTaskDrafts.filter((d) => d.taskName.trim()).length || 1}{' '}
-                    {multiTaskDrafts.filter((d) => d.taskName.trim()).length === 1 ? 'Task' : 'Tasks'} to Timesheet
+                    Add Task
                   </button>
                   <button
                     type="button"
@@ -2381,133 +2335,6 @@ export const TimesheetView: React.FC = () => {
                   </tbody>
                 </table>
               )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Edit All Entries for Selected Day */}
-      {editingDayIso && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[82vh] flex flex-col border border-slate-200 shadow-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  Edit Day Timesheet — {formatDisplayDate(editingDayIso)}
-                </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                  Total logged: {(dayTotals[editingDayIso] || 0).toFixed(1)} hrs
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditingDayIso(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 rounded"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 overflow-y-auto flex-1 space-y-3">
-              {weekEntries.filter((e) => e.date === editingDayIso).length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-500">
-                  No hours logged for {formatDisplayDate(editingDayIso)} yet.
-                </div>
-              ) : (
-                weekEntries
-                  .filter((e) => e.date === editingDayIso)
-                  .map((entry) => {
-                    const locked = !canApproveTimesheets && entry.status === 'Approved';
-                    return (
-                      <div
-                        key={entry.id}
-                        className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-slate-900 truncate">{entry.projectName}</span>
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-semibold ${statusBadgeClass(
-                                entry.status
-                              )}`}
-                            >
-                              {entry.status}
-                            </span>
-                          </div>
-                          <div className="text-xs font-medium text-slate-700 truncate">{entry.taskName}</div>
-                          {entry.workDescription && (
-                            <div className="text-[11px] text-slate-500 truncate">{entry.workDescription}</div>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          <input
-                            type="number"
-                            min="0.5"
-                            max="24"
-                            step="0.5"
-                            disabled={locked}
-                            value={entry.hours}
-                            onChange={(e) => {
-                              const val = Math.max(0, Math.min(24, Number(e.target.value) || 0));
-                              updateTimesheetEntry(entry.id, {
-                                hours: val,
-                                status:
-                                  entry.status === 'Submitted' && !canApproveTimesheets
-                                    ? 'Saved'
-                                    : entry.status
-                              });
-                            }}
-                            className="w-20 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-center tabular-nums disabled:bg-slate-100"
-                          />
-                          <button
-                            type="button"
-                            disabled={locked}
-                            onClick={() => {
-                              setEditingDayIso(null);
-                              openEditModal(entry);
-                            }}
-                            className="px-2.5 py-1.5 bg-white hover:bg-blue-50 border border-slate-200 text-blue-600 rounded-lg text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-40"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            <span>Edit</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={locked}
-                            onClick={() => deleteTimesheetEntry(entry.id)}
-                            className="p-1.5 bg-white hover:bg-rose-50 border border-slate-200 text-rose-500 rounded-lg disabled:opacity-40"
-                            title="Delete entry"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })
-              )}
-            </div>
-
-            <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => {
-                  const target = editingDayIso;
-                  setEditingDayIso(null);
-                  openAddModal(target);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-lg transition"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Entry for Day</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditingDayIso(null)}
-                className="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-semibold text-xs rounded-lg transition"
-              >
-                Done
-              </button>
             </div>
           </div>
         </div>

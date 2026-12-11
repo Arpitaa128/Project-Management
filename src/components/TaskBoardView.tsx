@@ -57,20 +57,6 @@ const TYPE_BAR_COLORS = [
   'bg-purple-300'
 ];
 
-const TASK_TYPES: TaskType[] = [
-  'Development',
-  'Testing',
-  'Optimization',
-  'Documentation',
-  'Support',
-  'Training',
-  'Deployment',
-  'Infrastructure',
-  'Design',
-  'Analytics',
-  'Security'
-];
-
 function formatDisplayDate(dateStr?: string): string {
   if (!dateStr) return '—';
   const parsed = new Date(dateStr.includes('T') ? dateStr : `${dateStr}T00:00:00`);
@@ -183,6 +169,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
     activities,
     selectedProjectId,
     setSelectedProjectId,
+    createProject,
     addTask,
     updateTask,
     updateTaskStatus,
@@ -192,6 +179,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
   } = useApp();
 
   const role = currentUser?.role || 'EMPLOYEE';
+  const isEmployee = role === 'EMPLOYEE';
 
   const accessibleProjects = useMemo(() => {
     return projects.filter((p) => {
@@ -261,14 +249,16 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<(Task & { projectName: string }) | null>(null);
   const [taskModalProjectId, setTaskModalProjectId] = useState('');
+  const [taskModalProjectName, setTaskModalProjectName] = useState('');
   const [taskName, setTaskName] = useState('');
   const [taskDesc, setTaskDesc] = useState('');
-  const [taskType, setTaskType] = useState<TaskType>('Development');
+  const [taskType, setTaskType] = useState<TaskType>('');
   const [taskPriority, setTaskPriority] = useState<'High' | 'Medium' | 'Low'>('Medium');
   const [taskAssigneeId, setTaskAssigneeId] = useState('');
+  const [taskAssigneeName, setTaskAssigneeName] = useState('');
   const [taskStartDate, setTaskStartDate] = useState('');
   const [taskDueDate, setTaskDueDate] = useState('');
-  const [taskEstimatedHours, setTaskEstimatedHours] = useState('8');
+  const [taskEstimatedHours, setTaskEstimatedHours] = useState('');
   const [taskStatus, setTaskStatus] = useState<Task['status']>('Planned');
   const [taskProgress, setTaskProgress] = useState('0');
   const [taskLabelsInput, setTaskLabelsInput] = useState('');
@@ -276,6 +266,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
   // Log Time Modal
   const [isLogTimeOpen, setIsLogTimeOpen] = useState(false);
   const [logProjectId, setLogProjectId] = useState('');
+  const [logProjectName, setLogProjectName] = useState('');
   const [logTaskId, setLogTaskId] = useState('');
   const [logTaskName, setLogTaskName] = useState('');
   const [logDate, setLogDate] = useState(() => new Date().toISOString().split('T')[0]);
@@ -305,6 +296,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
     const list: ScopedTask[] = [];
     for (const p of scopedProjects) {
       for (const t of p.tasks) {
+        if (isEmployee && t.assignedToId !== currentUser?.id) continue;
         list.push({
           ...t,
           uniqueKey: `${p.id}::${t.id}`,
@@ -315,7 +307,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
       }
     }
     return list;
-  }, [scopedProjects]);
+  }, [scopedProjects, isEmployee, currentUser?.id]);
 
   // Auto-open first task in drawer on initial load or project change (unless explicitly closed)
   const [hasDismissedDrawer, setHasDismissedDrawer] = useState(false);
@@ -452,6 +444,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
   };
 
   const canEditTask = (task: ScopedTask) => {
+    if (isEmployee) return false;
     return (
       role === 'ADMIN' ||
       (role === 'PROJECT_MANAGER' && task.projectManagerId === currentUser?.id) ||
@@ -482,6 +475,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
   ].filter(Boolean).length;
 
   const handleStatusChange = async (task: ScopedTask, nextStatus: Task['status']) => {
+    if (isEmployee || !canEditTask(task)) return;
     setBoardError(null);
     try {
       await updateTaskStatus(task.projectId, task.id, nextStatus);
@@ -492,7 +486,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
   };
 
   const handleBulkStatusUpdate = async (nextStatus: Task['status']) => {
-    if (checkedTaskKeys.length === 0 || isMutating) return;
+    if (isEmployee || checkedTaskKeys.length === 0 || isMutating) return;
     setBoardError(null);
     setIsMutating(true);
     try {
@@ -510,21 +504,19 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
   };
 
   const handleOpenAddTask = (initialStatus: Task['status'] = 'Planned', initialDueDate?: string) => {
-    const defaultProj = activeProject || accessibleProjects[0];
-    if (!defaultProj) {
-      setBoardError('No project available to add tasks to.');
-      return;
-    }
+    if (!canCreateAnyTask) return;
     setEditingTask(null);
-    setTaskModalProjectId(defaultProj.id);
+    setTaskModalProjectId('');
+    setTaskModalProjectName('');
     setTaskName('');
     setTaskDesc('');
-    setTaskType('Development');
+    setTaskType('');
     setTaskPriority('Medium');
-    setTaskAssigneeId(defaultProj.teamMembers[0]?.employeeId || currentUser?.id || '');
+    setTaskAssigneeId('');
+    setTaskAssigneeName('');
     setTaskStartDate(new Date().toISOString().split('T')[0]);
-    setTaskDueDate(initialDueDate || defaultProj.endDate || '');
-    setTaskEstimatedHours('8');
+    setTaskDueDate(initialDueDate || '');
+    setTaskEstimatedHours('');
     setTaskStatus(initialStatus);
     setTaskProgress(initialStatus === 'Completed' ? '100' : initialStatus === 'In Progress' ? '40' : '0');
     setTaskLabelsInput('');
@@ -532,16 +524,19 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
   };
 
   const handleOpenEditTask = (task: ScopedTask) => {
+    if (!canEditTask(task)) return;
     setEditingTask(task);
     setTaskModalProjectId(task.projectId);
+    setTaskModalProjectName(task.projectName);
     setTaskName(task.name);
     setTaskDesc(task.description || '');
-    setTaskType(task.type || 'Development');
+    setTaskType(task.type || '');
     setTaskPriority(task.priority || 'Medium');
     setTaskAssigneeId(task.assignedToId || '');
+    setTaskAssigneeName(task.assignedToName || '');
     setTaskStartDate(task.startDate || '');
     setTaskDueDate(task.dueDate || '');
-    setTaskEstimatedHours(String(task.estimatedHours ?? 8));
+    setTaskEstimatedHours(task.estimatedHours !== undefined ? String(task.estimatedHours) : '');
     setTaskStatus(task.status);
     setTaskProgress(String(task.progress ?? 0));
     setTaskLabelsInput((task.labels || []).join(', '));
@@ -550,17 +545,80 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
 
   const handleSaveTaskModal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!taskName.trim() || isMutating) return;
+    if (isEmployee || !taskName.trim() || isMutating) return;
     setBoardError(null);
     setIsMutating(true);
 
     try {
-      const targetProj = projects.find((p) => p.id === taskModalProjectId) || activeProject || accessibleProjects[0];
-      if (!targetProj) throw new Error('Target project not found.');
+      const trimmedProjName = taskModalProjectName.trim();
+      let targetProj =
+        projects.find(
+          (p) =>
+            p.id === taskModalProjectId ||
+            p.name.toLowerCase() === trimmedProjName.toLowerCase() ||
+            `${p.name} (${p.client})`.toLowerCase() === trimmedProjName.toLowerCase()
+        ) || null;
 
-      const assigneeObj =
-        targetProj.teamMembers.find((m) => m.employeeId === taskAssigneeId) ||
-        users.find((u) => u.id === taskAssigneeId);
+      if (!editingTask && !targetProj) {
+        if (!trimmedProjName) {
+          throw new Error('Please enter a project name.');
+        }
+        if (role === 'ADMIN' && currentUser) {
+          const todayIso = new Date().toISOString().split('T')[0];
+          targetProj = await createProject({
+            name: trimmedProjName,
+            client: 'Internal',
+            projectManagerId: currentUser.id,
+            projectManagerName: currentUser.name,
+            projectManagerAvatar: currentUser.avatar || '',
+            description: '',
+            startDate: taskStartDate || todayIso,
+            endDate: taskDueDate || todayIso,
+            priority: 'Medium',
+            status: 'Active',
+            allocationPercentage: 100,
+            progress: 0,
+            teamMembers: [],
+            milestones: [],
+            tasks: []
+          });
+        } else {
+          throw new Error(`Project "${trimmedProjName}" not found. Please enter an existing project name.`);
+        }
+      }
+
+      if (!targetProj) throw new Error('Please enter a project name.');
+
+      const trimmedAssigneeName = taskAssigneeName.trim();
+      const matchedMember = targetProj.teamMembers.find(
+        (m) =>
+          (taskAssigneeId && m.employeeId === taskAssigneeId) ||
+          (trimmedAssigneeName && m.name.toLowerCase() === trimmedAssigneeName.toLowerCase())
+      );
+      const matchedUser = users.find(
+        (u) =>
+          (taskAssigneeId && u.id === taskAssigneeId) ||
+          (trimmedAssigneeName &&
+            (u.name.toLowerCase() === trimmedAssigneeName.toLowerCase() ||
+              u.email.toLowerCase() === trimmedAssigneeName.toLowerCase()))
+      );
+      const resolvedAssigneeId =
+        matchedMember?.employeeId ||
+        matchedUser?.id ||
+        taskAssigneeId ||
+        (trimmedAssigneeName
+          ? ''
+          : editingTask
+          ? editingTask.assignedToId
+          : targetProj.teamMembers[0]?.employeeId || currentUser?.id || '');
+      const resolvedAssigneeName =
+        matchedMember?.name ||
+        matchedUser?.name ||
+        trimmedAssigneeName ||
+        (editingTask ? editingTask.assignedToName : currentUser?.name || 'Unassigned');
+      const resolvedAssigneeAvatar =
+        matchedMember?.avatar || matchedUser?.avatar || (editingTask ? editingTask.assignedToAvatar : '');
+      const resolvedTaskType = taskType.trim() || 'Development';
 
       const labels = taskLabelsInput
         .split(',')
@@ -576,11 +634,11 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
         await updateTask(editingTask.projectId, editingTask.id, {
           name: taskName.trim(),
           description: taskDesc.trim(),
-          type: taskType,
+          type: resolvedTaskType,
           priority: taskPriority,
-          assignedToId: taskAssigneeId || editingTask.assignedToId,
-          assignedToName: assigneeObj?.name || editingTask.assignedToName,
-          assignedToAvatar: assigneeObj?.avatar || editingTask.assignedToAvatar,
+          assignedToId: resolvedAssigneeId,
+          assignedToName: resolvedAssigneeName,
+          assignedToAvatar: resolvedAssigneeAvatar,
           startDate: taskStartDate,
           dueDate: taskDueDate,
           estimatedHours: Math.max(0, Number(taskEstimatedHours) || 0),
@@ -595,11 +653,11 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
           milestoneId: targetProj.milestones[0]?.id,
           name: taskName.trim(),
           description: taskDesc.trim(),
-          type: taskType,
+          type: resolvedTaskType,
           priority: taskPriority,
-          assignedToId: taskAssigneeId || targetProj.teamMembers[0]?.employeeId || currentUser?.id || '',
-          assignedToName: assigneeObj?.name || currentUser?.name || 'Unassigned',
-          assignedToAvatar: assigneeObj?.avatar || '',
+          assignedToId: resolvedAssigneeId,
+          assignedToName: resolvedAssigneeName,
+          assignedToAvatar: resolvedAssigneeAvatar,
           startDate: taskStartDate || new Date().toISOString().split('T')[0],
           dueDate: taskDueDate || targetProj.endDate,
           status: taskStatus,
@@ -620,7 +678,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
   };
 
   const handleDeleteTaskItem = async (task: ScopedTask) => {
-    if (isMutating) return;
+    if (!canManageProject(task.projectId) || isMutating) return;
     setBoardError(null);
     setIsMutating(true);
     try {
@@ -639,38 +697,49 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
   };
 
   const handleOpenLogTime = (task?: ScopedTask | null) => {
-    const target = task || selectedTask || filteredTasks[0] || null;
-    const proj = (target && projects.find((p) => p.id === target.projectId)) || activeProject || accessibleProjects[0];
+    const proj = (task && projects.find((p) => p.id === task.projectId)) || null;
     setLogProjectId(proj?.id || '');
-    setLogTaskId(target?.id || '');
-    setLogTaskName(target?.name || '');
+    setLogProjectName(task?.projectName || proj?.name || '');
+    setLogTaskId(task?.id || '');
+    setLogTaskName(task?.name || '');
     setLogDate(new Date().toISOString().split('T')[0]);
     setLogHours('2.0');
-    setLogDescription(target ? `Work on ${target.name}` : '');
+    setLogDescription('');
     setIsLogTimeOpen(true);
   };
 
   const handleSaveLogTime = (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUser) return;
-    const proj = projects.find((p) => p.id === logProjectId) || activeProject || accessibleProjects[0];
-    if (!proj) return;
+    const trimmedProjName = logProjectName.trim();
+    if (!trimmedProjName) return;
+    const matchedProj =
+      projects.find(
+        (p) =>
+          p.id === logProjectId ||
+          p.name.toLowerCase() === trimmedProjName.toLowerCase() ||
+          `${p.name} (${p.client})`.toLowerCase() === trimmedProjName.toLowerCase()
+      ) || null;
     const hrs = Math.max(0.5, Math.min(24, Number(logHours) || 0));
+    const trimmedTask = logTaskName.trim() || 'Project Task';
+    const matchedTask = matchedProj?.tasks.find(
+      (t) => t.id === logTaskId || t.name.toLowerCase() === trimmedTask.toLowerCase()
+    );
 
     addTimesheetEntry({
       userId: currentUser.id,
-      projectId: proj.id,
-      projectName: proj.name,
-      clientName: proj.client,
-      taskId: logTaskId || undefined,
-      taskName: logTaskName.trim() || 'Project Task',
-      workDescription: logDescription.trim() || `Logged ${hrs}h on ${proj.name}`,
+      projectId: matchedProj?.id || activeProject?.id || accessibleProjects[0]?.id || 'proj_custom',
+      projectName: matchedProj?.name || trimmedProjName,
+      clientName: matchedProj?.client || 'Custom',
+      taskId: matchedTask?.id || logTaskId || undefined,
+      taskName: trimmedTask,
+      workDescription: logDescription.trim() || `Logged ${hrs}h on ${matchedProj?.name || trimmedProjName}`,
       date: logDate,
       hours: hrs,
       status: 'Saved'
     });
     setIsLogTimeOpen(false);
-    setBoardNotice(`Logged ${hrs.toFixed(1)} hrs on ${logTaskName || proj.name}.`);
+    setBoardNotice(`Logged ${hrs.toFixed(1)} hrs on ${trimmedTask}.`);
   };
 
   const handleSendComment = () => {
@@ -1163,7 +1232,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                     type="button"
                     onClick={() => {
                       setIsToolbarMoreOpen(false);
-                      handleOpenLogTime(selectedTask);
+                      handleOpenLogTime();
                     }}
                     className="w-full px-3 py-2 text-left hover:bg-slate-50 text-slate-700 flex items-center gap-2"
                   >
@@ -1200,6 +1269,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                 <div
                   key={col.id}
                   onDragOver={(e) => {
+                    if (isEmployee) return;
                     e.preventDefault();
                     setDragOverCol(col.id);
                   }}
@@ -1207,6 +1277,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                     if (dragOverCol === col.id) setDragOverCol(null);
                   }}
                   onDrop={(e) => {
+                    if (isEmployee) return;
                     e.preventDefault();
                     setDragOverCol(null);
                     const key = e.dataTransfer.getData('text/plain') || draggedTaskKey;
@@ -1267,24 +1338,36 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                             {/* Top Row: Status Icon + Title + Menu */}
                             <div className="flex items-start justify-between gap-2">
                               <div className="flex items-start gap-2 min-w-0">
-                                <button
-                                  type="button"
-                                  disabled={!canEditTask(task)}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleStatusChange(task, isDone ? 'Planned' : 'Completed');
-                                  }}
-                                  title={isDone ? 'Reopen task' : 'Mark complete'}
-                                  className="mt-0.5 shrink-0 disabled:opacity-60"
-                                >
-                                  {isDone ? (
-                                    <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                                  ) : isReview ? (
-                                    <CheckSquare className="w-4 h-4 text-violet-600" />
-                                  ) : (
-                                    <CheckSquare className="w-4 h-4 text-blue-600" />
-                                  )}
-                                </button>
+                                {isEmployee ? (
+                                  <span className="mt-0.5 shrink-0">
+                                    {isDone ? (
+                                      <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                                    ) : isReview ? (
+                                      <CheckSquare className="w-4 h-4 text-violet-600" />
+                                    ) : (
+                                      <CheckSquare className="w-4 h-4 text-blue-600" />
+                                    )}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={!canEditTask(task)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleStatusChange(task, isDone ? 'Planned' : 'Completed');
+                                    }}
+                                    title={isDone ? 'Reopen task' : 'Mark complete'}
+                                    className="mt-0.5 shrink-0 disabled:opacity-60"
+                                  >
+                                    {isDone ? (
+                                      <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                                    ) : isReview ? (
+                                      <CheckSquare className="w-4 h-4 text-violet-600" />
+                                    ) : (
+                                      <CheckSquare className="w-4 h-4 text-blue-600" />
+                                    )}
+                                  </button>
+                                )}
                                 <span className="text-xs font-bold text-slate-900 leading-snug line-clamp-2">
                                   {task.name}
                                 </span>
@@ -1568,7 +1651,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
           </div>
 
           {/* Bulk Action Bar when rows selected */}
-          {checkedTaskKeys.length > 0 && (
+          {!isEmployee && checkedTaskKeys.length > 0 && (
             <div className="px-3.5 py-2 bg-blue-50 border border-blue-200 rounded-xl flex flex-wrap items-center justify-between gap-2.5 text-xs">
               <span className="font-semibold text-blue-900">
                 {checkedTaskKeys.length} {checkedTaskKeys.length === 1 ? 'task' : 'tasks'} selected
@@ -1611,21 +1694,23 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
                     <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-semibold">
-                      <th className="py-2 px-2.5 w-8">
-                        <input
-                          type="checkbox"
-                          checked={allFilteredChecked}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setCheckedTaskKeys(filteredTasks.map((t) => t.uniqueKey));
-                            } else {
-                              setCheckedTaskKeys([]);
-                            }
-                          }}
-                          className="rounded border-slate-300 text-blue-600"
-                          aria-label="Select all visible tasks"
-                        />
-                      </th>
+                      {!isEmployee && (
+                        <th className="py-2 px-2.5 w-8">
+                          <input
+                            type="checkbox"
+                            checked={allFilteredChecked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setCheckedTaskKeys(filteredTasks.map((t) => t.uniqueKey));
+                              } else {
+                                setCheckedTaskKeys([]);
+                              }
+                            }}
+                            className="rounded border-slate-300 text-blue-600"
+                            aria-label="Select all visible tasks"
+                          />
+                        </th>
+                      )}
                       <th className="py-2 px-2 whitespace-nowrap">#</th>
                       <th className="py-2 px-2 whitespace-nowrap">Task Name</th>
                       <th className="py-2 px-2 whitespace-nowrap">Type</th>
@@ -1641,11 +1726,11 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                   <tbody className="divide-y divide-slate-100">
                     {filteredTasks.length === 0 ? (
                       <tr>
-                        <td colSpan={11} className="py-12 px-6 text-center">
+                        <td colSpan={isEmployee ? 10 : 11} className="py-12 px-6 text-center">
                           <FolderGit2 className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                           <p className="text-sm font-semibold text-slate-800">No tasks match your filters</p>
                           <p className="text-xs text-slate-500 mt-1">
-                            Try resetting filters or add a new task to get started.
+                            Try resetting filters{canCreateAnyTask ? ' or add a new task to get started' : ''}.
                           </p>
                           {canCreateAnyTask && (
                             <button
@@ -1679,20 +1764,22 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                               isSelected ? 'bg-blue-50/50' : 'hover:bg-slate-50/70'
                             }`}
                           >
-                            <td className="py-2 px-2.5" onClick={(e) => e.stopPropagation()}>
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onChange={(e) => {
-                                  if (e.target.checked) {
-                                    setCheckedTaskKeys((prev) => [...prev, task.uniqueKey]);
-                                  } else {
-                                    setCheckedTaskKeys((prev) => prev.filter((k) => k !== task.uniqueKey));
-                                  }
-                                }}
-                                className="rounded border-slate-300 text-blue-600"
-                              />
-                            </td>
+                            {!isEmployee && (
+                              <td className="py-2 px-2.5" onClick={(e) => e.stopPropagation()}>
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setCheckedTaskKeys((prev) => [...prev, task.uniqueKey]);
+                                    } else {
+                                      setCheckedTaskKeys((prev) => prev.filter((k) => k !== task.uniqueKey));
+                                    }
+                                  }}
+                                  className="rounded border-slate-300 text-blue-600"
+                                />
+                              </td>
+                            )}
 
                             <td
                               className="py-2 px-2 font-semibold text-blue-600 whitespace-nowrap tabular-nums"
@@ -1744,18 +1831,24 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                             </td>
 
                             <td className="py-2 px-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                              <select
-                                value={task.status}
-                                disabled={!canEditTask(task)}
-                                onChange={(e) => handleStatusChange(task, e.target.value as Task['status'])}
-                                className={`px-2 py-0.5 rounded text-[11px] font-semibold border-0 cursor-pointer focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed ${statusMeta.badge}`}
-                              >
-                                <option value="Planned">Not Started</option>
-                                <option value="In Progress">In Progress</option>
-                                <option value="In Review">In Review</option>
-                                <option value="Completed">Completed</option>
-                                <option value="Overdue">Overdue</option>
-                              </select>
+                              {isEmployee ? (
+                                <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${statusMeta.badge}`}>
+                                  {statusMeta.label}
+                                </span>
+                              ) : (
+                                <select
+                                  value={task.status}
+                                  disabled={!canEditTask(task)}
+                                  onChange={(e) => handleStatusChange(task, e.target.value as Task['status'])}
+                                  className={`px-2 py-0.5 rounded text-[11px] font-semibold border-0 cursor-pointer focus:outline-none disabled:opacity-75 disabled:cursor-not-allowed ${statusMeta.badge}`}
+                                >
+                                  <option value="Planned">Not Started</option>
+                                  <option value="In Progress">In Progress</option>
+                                  <option value="In Review">In Review</option>
+                                  <option value="Completed">Completed</option>
+                                  <option value="Overdue">Overdue</option>
+                                </select>
+                              )}
                             </td>
 
                             <td className="py-2 px-2 whitespace-nowrap">
@@ -2168,41 +2261,45 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => setIsDrawerMoreOpen((v) => !v)}
-                    className="h-8 w-8 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 rounded-lg inline-flex items-center justify-center transition"
-                    aria-label="More task actions"
-                  >
-                    <MoreHorizontal className="w-4 h-4" />
-                  </button>
+                  {(canEditTask(selectedTask) || canManageProject(selectedTask.projectId)) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setIsDrawerMoreOpen((v) => !v)}
+                        className="h-8 w-8 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 rounded-lg inline-flex items-center justify-center transition"
+                        aria-label="More task actions"
+                      >
+                        <MoreHorizontal className="w-4 h-4" />
+                      </button>
 
-                  {isDrawerMoreOpen && (
-                    <div className="absolute right-0 bottom-10 z-30 w-44 bg-white border border-slate-200 rounded-lg shadow-lg py-1 text-xs">
-                      {canEditTask(selectedTask) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsDrawerMoreOpen(false);
-                            handleStatusChange(selectedTask, 'Completed');
-                          }}
-                          className="w-full px-3 py-2 text-left hover:bg-slate-50 text-emerald-700 font-medium flex items-center gap-2"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Mark Completed</span>
-                        </button>
+                      {isDrawerMoreOpen && (
+                        <div className="absolute right-0 bottom-10 z-30 w-44 bg-white border border-slate-200 rounded-lg shadow-lg py-1 text-xs">
+                          {canEditTask(selectedTask) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsDrawerMoreOpen(false);
+                                handleStatusChange(selectedTask, 'Completed');
+                              }}
+                              className="w-full px-3 py-2 text-left hover:bg-slate-50 text-emerald-700 font-medium flex items-center gap-2"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Mark Completed</span>
+                            </button>
+                          )}
+                          {canManageProject(selectedTask.projectId) && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTaskItem(selectedTask)}
+                              className="w-full px-3 py-2 text-left hover:bg-rose-50 text-rose-600 font-medium flex items-center gap-2"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Delete Task</span>
+                            </button>
+                          )}
+                        </div>
                       )}
-                      {canManageProject(selectedTask.projectId) && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteTaskItem(selectedTask)}
-                          className="w-full px-3 py-2 text-left hover:bg-rose-50 text-rose-600 font-medium flex items-center gap-2"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete Task</span>
-                        </button>
-                      )}
-                    </div>
+                    </>
                   )}
                 </div>
               </div>
@@ -2272,7 +2369,11 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Task Due Date Calendar — {calendarGridData.monthLabel}</h2>
-              <p className="text-[11px] text-slate-500">Click any task to open full details, or click + on a date to schedule a task</p>
+              <p className="text-[11px] text-slate-500">
+                {canCreateAnyTask
+                  ? 'Click any task to open full details, or click + on a date to schedule a task'
+                  : 'Click any task to open full details'}
+              </p>
             </div>
             <div className="flex items-center gap-1.5">
               <button
@@ -2349,7 +2450,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
       )}
 
       {/* Modal: Add / Edit Task */}
-      {isTaskModalOpen && (
+      {isTaskModalOpen && !isEmployee && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 border border-slate-200 shadow-xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-3">
@@ -2369,17 +2470,17 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
               {!editingTask && (
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Project</label>
-                  <select
-                    value={taskModalProjectId}
-                    onChange={(e) => setTaskModalProjectId(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
-                  >
-                    {accessibleProjects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.client})
-                      </option>
-                    ))}
-                  </select>
+                  <input
+                    type="text"
+                    required
+                    value={taskModalProjectName}
+                    onChange={(e) => {
+                      setTaskModalProjectName(e.target.value);
+                      setTaskModalProjectId('');
+                    }}
+                    placeholder="Enter project name..."
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"
+                  />
                 </div>
               )}
 
@@ -2409,17 +2510,13 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Task Type</label>
-                  <select
+                  <input
+                    type="text"
                     value={taskType}
-                    onChange={(e) => setTaskType(e.target.value as TaskType)}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
-                  >
-                    {TASK_TYPES.map((tp) => (
-                      <option key={tp} value={tp}>
-                        {tp}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(e) => setTaskType(e.target.value)}
+                    placeholder="e.g. Development, Testing"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Priority</label>
@@ -2438,20 +2535,16 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Assignee</label>
-                  <select
-                    value={taskAssigneeId}
-                    onChange={(e) => setTaskAssigneeId(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
-                  >
-                    <option value="">Select Assignee</option>
-                    {users
-                      .filter((u) => u.status === 'Active')
-                      .map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name} ({u.role})
-                        </option>
-                      ))}
-                  </select>
+                  <input
+                    type="text"
+                    value={taskAssigneeName}
+                    onChange={(e) => {
+                      setTaskAssigneeName(e.target.value);
+                      setTaskAssigneeId('');
+                    }}
+                    placeholder="Enter assignee name..."
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Status</label>
@@ -2499,7 +2592,8 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                     step="0.5"
                     value={taskEstimatedHours}
                     onChange={(e) => setTaskEstimatedHours(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs tabular-nums"
+                    placeholder="e.g. 8"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"
                   />
                 </div>
                 <div>
@@ -2565,17 +2659,18 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
             <form onSubmit={handleSaveLogTime} className="space-y-2.5">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Project</label>
-                <select
-                  value={logProjectId}
-                  onChange={(e) => setLogProjectId(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
-                >
-                  {accessibleProjects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.client})
-                    </option>
-                  ))}
-                </select>
+                <input
+                  type="text"
+                  required
+                  value={logProjectName}
+                  onChange={(e) => {
+                    setLogProjectName(e.target.value);
+                    setLogProjectId('');
+                    setLogTaskId('');
+                  }}
+                  placeholder="Enter project name..."
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"
+                />
               </div>
 
               <div>
@@ -2584,8 +2679,12 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                   type="text"
                   required
                   value={logTaskName}
-                  onChange={(e) => setLogTaskName(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                  onChange={(e) => {
+                    setLogTaskName(e.target.value);
+                    setLogTaskId('');
+                  }}
+                  placeholder="Enter task name..."
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"
                 />
               </div>
 
@@ -2597,7 +2696,7 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                     required
                     value={logDate}
                     onChange={(e) => setLogDate(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"
                   />
                 </div>
                 <div>
@@ -2610,7 +2709,8 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                     required
                     value={logHours}
                     onChange={(e) => setLogHours(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs tabular-nums"
+                    placeholder="e.g. 2.0"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs tabular-nums placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"
                   />
                 </div>
               </div>
@@ -2621,7 +2721,8 @@ export const TaskBoardView: React.FC<TaskBoardViewProps> = ({
                   rows={2}
                   value={logDescription}
                   onChange={(e) => setLogDescription(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                  placeholder="Describe the work completed..."
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 outline-none"
                 />
               </div>
 

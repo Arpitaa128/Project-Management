@@ -323,6 +323,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, onSelectPr
 
   // Scope datasets by current user role so portfolio/project metrics stay consistent across the app
   const role = currentUser?.role || 'ADMIN';
+  const isEmployee = role === 'EMPLOYEE';
   const scopedProjects = useMemo(() => {
     return projects.filter(p => {
       if (role === 'ADMIN') return true;
@@ -359,13 +360,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, onSelectPr
   // Flattened & enriched datasets
   const allTasks = useMemo(() => {
     return scopedProjects.flatMap(project =>
-      (project.tasks || []).map(task => ({
-        ...task,
-        projectName: project.name,
-        clientName: project.client
-      }))
+      (project.tasks || [])
+        .filter(task => !isEmployee || task.assignedToId === currentUser?.id)
+        .map(task => ({
+          ...task,
+          projectName: project.name,
+          clientName: project.client
+        }))
     );
-  }, [scopedProjects]);
+  }, [scopedProjects, isEmployee, currentUser?.id]);
 
   const filteredTasks = useMemo(() => {
     return allTasks.filter(t => isDateWithinPreset(t.dueDate || t.startDate));
@@ -458,7 +461,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, onSelectPr
   // Task Status Overview stacked chart data (top 6 projects)
   const stackedProjectStats = useMemo(() => {
     return filteredProjects.slice(0, 6).map(p => {
-      const tasks = (p.tasks || []).filter(t => isDateWithinPreset(t.dueDate || t.startDate));
+      const tasks = (p.tasks || []).filter(
+        t => (!isEmployee || t.assignedToId === currentUser?.id) && isDateWithinPreset(t.dueDate || t.startDate)
+      );
       const completed = tasks.filter(t => t.status === 'Completed').length;
       const inProgress = tasks.filter(t => t.status === 'In Progress' || t.status === 'In Review').length;
       const notStarted = tasks.filter(t => t.status === 'Planned').length;
@@ -474,7 +479,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, onSelectPr
         total: completed + inProgress + notStarted + overdue
       };
     });
-  }, [filteredProjects, datePreset, nowMs]);
+  }, [filteredProjects, datePreset, nowMs, isEmployee, currentUser?.id]);
 
   const maxStackedValue = useMemo(() => {
     const max = Math.max(...stackedProjectStats.map(s => s.total), 5);
@@ -484,7 +489,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, onSelectPr
   // Task Distribution Donut data
   const taskDistribution = useMemo(() => {
     const counts = filteredProjects.map((p, idx) => {
-      const count = (p.tasks || []).filter(t => isDateWithinPreset(t.dueDate || t.startDate)).length;
+      const count = (p.tasks || []).filter(
+        t => (!isEmployee || t.assignedToId === currentUser?.id) && isDateWithinPreset(t.dueDate || t.startDate)
+      ).length;
       return {
         id: p.id,
         name: p.name,
@@ -502,7 +509,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, onSelectPr
       cumulative += ratio;
       return { ...item, pct, ratio, start };
     });
-  }, [filteredProjects, datePreset, nowMs]);
+  }, [filteredProjects, datePreset, nowMs, isEmployee, currentUser?.id]);
 
   // Hours Logged Trend chart series (100% real calendar buckets derived strictly from filteredTimesheets)
   const hoursTrendSeries = useMemo(() => {
@@ -700,7 +707,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, onSelectPr
       `reports-overview-${dateStamp}.csv`,
       ['Project', 'Client', 'Manager', 'Status', 'Start Date', 'End Date', 'Progress %', 'Total Tasks', 'Completed', 'In Progress', 'Overdue', 'Logged Hours'],
       filteredProjects.map(p => {
-        const pTasks = (p.tasks || []).filter(t => isDateWithinPreset(t.dueDate || t.startDate));
+        const pTasks = (p.tasks || []).filter(
+          t => (!isEmployee || t.assignedToId === currentUser?.id) && isDateWithinPreset(t.dueDate || t.startDate)
+        );
         const pHours = filteredTimesheets
           .filter(ts => ts.projectId === p.id)
           .reduce((s, ts) => s + (Number(ts.hours) || 0), 0);
@@ -2206,23 +2215,27 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, onSelectPr
       )}
 
       {/* ========================= PROJECT HEALTH TAB ========================= */}
-      {activeTab === 'Project Health' && (
+      {activeTab === 'Project Health' && (() => {
+        const healthProjects = isEmployee ? scopedProjects : projects;
+        const getHealthTasks = (proj: typeof projects[number]) =>
+          isEmployee ? proj.tasks.filter(t => t.assignedToId === currentUser?.id) : proj.tasks;
+        return (
         <div className="space-y-3">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="bg-white rounded-xl border border-slate-200 p-3">
               <div className="text-xs text-slate-500 font-medium">Portfolio Projects</div>
-              <div className="text-lg font-bold text-slate-900 mt-0.5 tabular-nums">{projects.length}</div>
+              <div className="text-lg font-bold text-slate-900 mt-0.5 tabular-nums">{healthProjects.length}</div>
             </div>
             <div className="bg-white rounded-xl border border-slate-200 p-3">
               <div className="text-xs text-slate-500 font-medium">On Track</div>
               <div className="text-lg font-bold text-emerald-600 mt-0.5 tabular-nums">
-                {projects.filter(p => p.status === 'Active' && p.tasks.every(t => t.status !== 'Overdue')).length}
+                {healthProjects.filter(p => p.status === 'Active' && getHealthTasks(p).every(t => t.status !== 'Overdue')).length}
               </div>
             </div>
             <div className="bg-white rounded-xl border border-slate-200 p-3">
               <div className="text-xs text-slate-500 font-medium">Needs Attention (Overdue Tasks)</div>
               <div className="text-lg font-bold text-rose-600 mt-0.5 tabular-nums">
-                {projects.filter(p => p.tasks.some(t => t.status === 'Overdue')).length}
+                {healthProjects.filter(p => getHealthTasks(p).some(t => t.status === 'Overdue')).length}
               </div>
             </div>
             <div className="bg-white rounded-xl border border-slate-200 p-3">
@@ -2251,9 +2264,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, onSelectPr
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {projects.map(p => {
-                    const overdue = p.tasks.filter(t => t.status === 'Overdue').length;
-                    const done = p.tasks.filter(t => t.status === 'Completed').length;
+                  {healthProjects.map(p => {
+                    const pHealthTasks = getHealthTasks(p);
+                    const overdue = pHealthTasks.filter(t => t.status === 'Overdue').length;
+                    const done = pHealthTasks.filter(t => t.status === 'Completed').length;
                     const hrs = filteredTimesheets
                       .filter(ts => ts.projectId === p.id)
                       .reduce((s, ts) => s + ts.hours, 0);
@@ -2286,7 +2300,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, onSelectPr
                           {formatDisplayDate(p.startDate)} – {formatDisplayDate(p.endDate)}
                         </td>
                         <td className="py-2 px-3 tabular-nums font-medium text-slate-700">
-                          {done}/{p.tasks.length}
+                          {done}/{pHealthTasks.length}
                           {overdue > 0 && (
                             <span className="ml-1.5 text-[10px] text-rose-600 font-semibold">({overdue} overdue)</span>
                           )}
@@ -2296,8 +2310,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, onSelectPr
                         </td>
                         <td className="py-2 px-3">
                           <div className="flex items-center gap-2">
-                            <div className="w-20 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                              <div className="h-full bg-blue-600 rounded-full" style={{ width: `${p.progress}%` }} />
+                            <div className="w-20 h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  p.progress >= 60
+                                    ? 'bg-blue-600'
+                                    : p.progress >= 40
+                                    ? 'bg-emerald-500'
+                                    : p.progress >= 20
+                                    ? 'bg-amber-500'
+                                    : 'bg-red-500'
+                                }`}
+                                style={{ width: `${p.progress}%` }}
+                              />
                             </div>
                             <span className="font-bold text-slate-700 tabular-nums">{p.progress}%</span>
                           </div>
@@ -2315,7 +2340,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ onNavigate, onSelectPr
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ========================= TASK ANALYSIS & JIRA ISSUES TABS ========================= */}
       {(activeTab === 'Task Analysis' || activeTab === 'Jira Issues') && (
