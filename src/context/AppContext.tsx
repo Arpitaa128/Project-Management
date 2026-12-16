@@ -4,25 +4,21 @@ import {
   UserRole,
   Project,
   Client,
-  TimesheetEntry,
   ProjectActivity,
   Task,
   Milestone,
   TeamMemberAssignment,
-  AttendanceRecord,
-  LeaveApplication,
   AppNotification,
-  NotificationPriority
+  NotificationPriority,
+  Sprint
 } from '../types';
 import {
   initialUsers,
   initialProjects,
   initialClients,
-  initialTimesheets,
-  initialActivities,
-  initialAttendance,
-  initialLeaves
+  initialActivities
 } from '../mockData';
+import { canUserAccessProject } from '../utils/projectAccess';
 
 interface LoginResult {
   success: boolean;
@@ -81,10 +77,7 @@ interface AppContextType {
   users: User[];
   projects: Project[];
   clients: Client[];
-  timesheets: TimesheetEntry[];
   activities: ProjectActivity[];
-  attendance: AttendanceRecord[];
-  leaves: LeaveApplication[];
 
   // Auth & RBAC
   login: (identifier: string, password: string, rememberSession?: boolean) => Promise<LoginResult>;
@@ -101,8 +94,6 @@ interface AppContextType {
   // RBAC Permission flags
   canCreateProject: boolean;
   canDeleteProject: boolean;
-  canManageUsers: boolean;
-  canApproveTimesheets: boolean;
 
   // Workspace sync & global search
   refreshWorkspaceData: () => Promise<void>;
@@ -145,18 +136,6 @@ interface AppContextType {
   addTaskComment: (projectId: string, taskId: string, text: string) => void;
   reportTaskIssue: (projectId: string, taskId: string, summary: string, severity?: string) => Promise<void>;
 
-  // User & Client management (Admin)
-  createUser: (user: Omit<User, 'id'>) => Promise<LoginResult>;
-  updateUser: (id: string, updates: Partial<User>) => void;
-  deleteUser: (id: string) => void;
-  createClient: (client: Omit<Client, 'id'>) => Promise<void>;
-
-  // Timesheet actions
-  addTimesheetEntry: (entry: Omit<TimesheetEntry, 'id'>) => void;
-  updateTimesheetEntry: (id: string, updates: Partial<Omit<TimesheetEntry, 'id'>>) => void;
-  deleteTimesheetEntry: (id: string) => void;
-  updateTimesheetStatus: (id: string, status: TimesheetEntry['status']) => void;
-  submitTimesheetsForApproval: (entries: TimesheetEntry[], weekLabel?: string) => Promise<void>;
   requestManagerApproval: (data: {
     title: string;
     description: string;
@@ -164,18 +143,17 @@ interface AppContextType {
     priority?: NotificationPriority;
   }) => Promise<void>;
 
-  // Attendance actions
-  clockIn: () => void;
-  clockOut: () => void;
-  isClockedIn: boolean;
-
-  // Leave actions
-  applyLeave: (leave: { type: string; startDate: string; endDate: string; days: number; reason: string }) => void;
-  cancelLeave: (id: string) => void;
+  // Sprint Management
+  sprints: Sprint[];
+  createSprint: (sprint: Omit<Sprint, 'id' | 'createdAt'>) => Sprint;
+  updateSprint: (sprintId: string, updates: Partial<Sprint>) => void;
+  deleteSprint: (sprintId: string) => void;
 
   // Navigation / Filter helpers
   selectedProjectId: string | null;
   setSelectedProjectId: (id: string | null) => void;
+  selectedWorkItemKey: { projectId: string; taskId: string } | null;
+  setSelectedWorkItemKey: (item: { projectId: string; taskId: string } | null) => void;
   currentTab: string;
   setCurrentTab: (tab: string) => void;
 
@@ -194,14 +172,12 @@ const STORAGE_KEYS = {
   USERS: 'quikchex_users_v2',
   PROJECTS: 'quikchex_projects_v2',
   CLIENTS: 'quikchex_clients_v2',
-  TIMESHEETS: 'quikchex_timesheets_v2',
   ACTIVITIES: 'quikchex_activities_v2',
-  ATTENDANCE: 'quikchex_attendance_v2',
-  LEAVES: 'quikchex_leaves_v2',
   LEGACY_AUTH: 'quikchex_auth_user_v2',
   SESSION: 'quikchex_auth_session_v3',
   SESSION_ACTIVITY: 'quikchex_session_activity_v1',
-  JIRA_META: 'quikchex_jira_issue_meta_v1'
+  JIRA_META: 'quikchex_jira_issue_meta_v1',
+  SPRINTS: 'quikchex_sprints_v1'
 };
 
 const AUTH_SYNC_CHANNEL = 'quikchex_auth_sync_v1';
@@ -230,6 +206,11 @@ interface StoredJiraIssueMeta {
   issueType: 'Task' | 'Bug' | 'Story';
   priority?: Task['priority'];
   sprint?: string;
+  storyPoints?: number;
+  severity?: Task['severity'];
+  acceptanceCriteria?: string[];
+  estimatedHours?: number;
+  type?: Task['type'];
   description?: string;
   reporterName?: string;
   labels?: string[];
@@ -273,6 +254,11 @@ function hydrateProjectJiraMeta(project: Project): Project {
       issueType: meta.issueType || t.issueType || 'Task',
       priority: meta.priority || t.priority,
       sprint: meta.sprint !== undefined ? meta.sprint : t.sprint,
+      storyPoints: meta.storyPoints !== undefined ? meta.storyPoints : t.storyPoints,
+      severity: meta.severity || t.severity,
+      acceptanceCriteria: meta.acceptanceCriteria || t.acceptanceCriteria,
+      estimatedHours: meta.estimatedHours !== undefined ? meta.estimatedHours : t.estimatedHours,
+      type: meta.type || t.type,
       description: meta.description !== undefined ? meta.description : t.description,
       reporterName: meta.reporterName || t.reporterName,
       labels: meta.labels && meta.labels.length > 0 ? meta.labels : t.labels,
@@ -293,7 +279,7 @@ function sanitizeUser(user: User): User {
 }
 
 function normalizeRole(rawRole: unknown): UserRole {
-  const value = String(rawRole || '').trim().toUpperCase().replace(/\s+/g, '_');
+  const value = String(rawRole || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
   if (value === 'ADMIN' || value === 'ADMINISTRATOR') return 'ADMIN';
   if (value === 'PROJECT_MANAGER' || value === 'MANAGER' || value === 'PM') return 'PROJECT_MANAGER';
   return 'EMPLOYEE';
@@ -546,10 +532,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     API_BASE_URL ? [] : safeReadStorage<Client[]>(STORAGE_KEYS.CLIENTS, initialClients)
   );
 
-  const [timesheets, setTimesheets] = useState<TimesheetEntry[]>(() =>
-    API_BASE_URL ? [] : safeReadStorage<TimesheetEntry[]>(STORAGE_KEYS.TIMESHEETS, initialTimesheets)
-  );
-
   const [activities, setActivities] = useState<ProjectActivity[]>(() => {
     if (API_BASE_URL) return [];
     const stored = safeReadStorage<ProjectActivity[]>(STORAGE_KEYS.ACTIVITIES, initialActivities);
@@ -560,12 +542,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return missingProjectSeeds.length > 0 ? [...hydrated, ...missingProjectSeeds] : hydrated;
   });
 
-  const [attendance, setAttendance] = useState<AttendanceRecord[]>(() =>
-    API_BASE_URL ? [] : safeReadStorage<AttendanceRecord[]>(STORAGE_KEYS.ATTENDANCE, initialAttendance)
-  );
-
-  const [leaves, setLeaves] = useState<LeaveApplication[]>(() =>
-    API_BASE_URL ? [] : safeReadStorage<LeaveApplication[]>(STORAGE_KEYS.LEAVES, initialLeaves)
+  const [sprints, setSprints] = useState<Sprint[]>(() =>
+    safeReadStorage<Sprint[]>(STORAGE_KEYS.SPRINTS, [])
   );
 
   // Session timeout & cross-tab synchronization state
@@ -593,6 +571,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const showWarningRef = React.useRef<boolean>(false);
   const rememberSessionRef = React.useRef<boolean>(true);
   const broadcastChannelRef = React.useRef<BroadcastChannel | null>(null);
+  const logoutPromiseRef = React.useRef<Promise<void> | null>(null);
+  const workspaceRequestSeqRef = React.useRef<number>(0);
 
   // Always start unauthenticated unless a valid non-expired active session is verified
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(() => Boolean(API_BASE_URL));
@@ -638,6 +618,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(() =>
     API_BASE_URL ? null : 'proj_qlik'
   );
+  const [selectedWorkItemKey, setSelectedWorkItemKey] = useState<{ projectId: string; taskId: string } | null>(null);
   const [currentTab, setCurrentTab] = useState<string>('Overview');
 
   // Notifications state (sourced exclusively from FastAPI / SQL Server when configured)
@@ -653,18 +634,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
+  const clearWorkspaceTransientState = useCallback(() => {
+    setSelectedProjectId(null);
+    setNotifications([]);
+    setNotificationError(null);
+    setDashboardMetrics(null);
+    setDataError(null);
+    if (API_BASE_URL) {
+      setProjects([]);
+      setClients([]);
+      setUsers([]);
+      setActivities([]);
+    }
+  }, []);
+
   const performLogout = useCallback(
     (reason: 'manual' | 'inactivity' = 'manual', shouldBroadcast = true) => {
+      workspaceRequestSeqRef.current += 1;
       if (API_BASE_URL && currentUserRef.current) {
         const headers: Record<string, string> = {};
         if (accessTokenRef.current) {
           headers.Authorization = `Bearer ${accessTokenRef.current}`;
         }
-        fetch(`${API_BASE_URL}/api/auth/logout`, {
+        const pending = fetch(`${API_BASE_URL}/api/auth/logout`, {
           method: 'POST',
           headers,
-          credentials: 'include'
-        }).catch(() => {});
+          credentials: 'include',
+          keepalive: true
+        })
+          .then(() => undefined)
+          .catch(() => undefined)
+          .finally(() => {
+            if (logoutPromiseRef.current === pending) {
+              logoutPromiseRef.current = null;
+            }
+          });
+        logoutPromiseRef.current = pending;
       }
       accessTokenRef.current = null;
       expiresAtRef.current = 0;
@@ -674,18 +679,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setShowSessionWarning(false);
       setSessionCountdownSeconds(DEFAULT_WARNING_COUNTDOWN_SECONDS);
       setIsRenewingSession(false);
-      setSelectedProjectId(null);
       setCurrentTab('Overview');
-      setNotifications([]);
-      setNotificationError(null);
-      setDashboardMetrics(null);
+      clearWorkspaceTransientState();
       setSessionExpiredMessage(reason === 'inactivity' ? SESSION_EXPIRED_MESSAGE : null);
       setCurrentUser(null);
       if (shouldBroadcast) {
         postAuthSync({ type: 'LOGOUT', reason });
       }
     },
-    [postAuthSync]
+    [clearWorkspaceTransientState, postAuthSync]
   );
 
   // Verify backend session on mount / refresh when FastAPI API base URL is configured
@@ -717,7 +719,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
           method: 'GET',
           headers,
-          credentials: 'include'
+          credentials: 'include',
+          cache: 'no-store'
         });
         if (!response.ok) {
           clearStoredSession();
@@ -792,7 +795,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const apiFetch = useCallback(
     async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-      const response = await fetch(input, init);
+      const response = await fetch(input, {
+        ...init,
+        cache: init?.cache ?? 'no-store'
+      });
       if (response.status === 401 && currentUserRef.current) {
         performLogout('inactivity');
       }
@@ -804,6 +810,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Load employees, clients, projects, and dashboard summary from FastAPI / SQL Server
   const refreshWorkspaceData = useCallback(async () => {
     if (!API_BASE_URL || !currentUser) return;
+    const requestSeq = ++workspaceRequestSeqRef.current;
+    const targetUserId = currentUser.id;
+    const isStaleRequest = () =>
+      workspaceRequestSeqRef.current !== requestSeq ||
+      currentUserRef.current?.id !== targetUserId;
+
     setIsDataLoading(true);
     setDataError(null);
 
@@ -816,8 +828,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             headers,
             credentials: 'include'
           });
+          if (isStaleRequest()) return;
           if (!response.ok) continue;
           const payload = await response.json();
+          if (isStaleRequest()) return;
           const list = Array.isArray(payload) ? payload : payload?.users ?? payload?.employees ?? payload?.items;
           if (Array.isArray(list)) {
             setUsers(list.map((item: Record<string, unknown>) => normalizeBackendUser(item)));
@@ -834,8 +848,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         apiFetch(`${API_BASE_URL}/api/dashboard`, { method: 'GET', headers, credentials: 'include' })
       ]);
 
+      if (isStaleRequest()) return;
+
       if (clientRes.ok) {
         const payload = await clientRes.json();
+        if (isStaleRequest()) return;
         const list = Array.isArray(payload) ? payload : payload?.clients ?? payload?.items;
         if (Array.isArray(list)) {
           setClients(
@@ -854,6 +871,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (projRes.ok) {
         const payload = await projRes.json();
+        if (isStaleRequest()) return;
         const list = Array.isArray(payload) ? payload : payload?.projects ?? payload?.items;
         if (Array.isArray(list)) {
           const loadedProjects = (list as Project[]).map(hydrateProjectJiraMeta);
@@ -863,27 +881,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ? prev
               : loadedProjects[0]?.id || null
           );
+        } else {
+          setProjects([]);
+          setSelectedProjectId(null);
         }
       } else {
+        setProjects([]);
+        setSelectedProjectId(null);
         const errPayload = await projRes.json().catch(() => ({}));
+        if (isStaleRequest()) return;
         setDataError(errPayload?.detail || errPayload?.message || 'Unable to load projects from server.');
       }
 
       if (dashRes.ok) {
         const dashPayload = (await dashRes.json()) as DashboardSummary;
+        if (isStaleRequest()) return;
         setDashboardMetrics(dashPayload);
+      } else {
+        setDashboardMetrics(null);
       }
     } catch {
-      setDataError('Unable to reach FastAPI backend server. Verify the backend is running.');
+      if (!isStaleRequest()) {
+        setDataError('Unable to reach FastAPI backend server. Verify the backend is running.');
+      }
     } finally {
-      setIsDataLoading(false);
+      if (!isStaleRequest()) {
+        setIsDataLoading(false);
+      }
     }
-  }, [currentUser?.id, buildAuthHeaders]);
+  }, [currentUser?.id, currentUser?.email, currentUser?.role, buildAuthHeaders, apiFetch]);
 
   useEffect(() => {
-    if (!API_BASE_URL || !currentUser) return;
+    if (!API_BASE_URL) return;
+    if (!currentUser) {
+      workspaceRequestSeqRef.current += 1;
+      clearWorkspaceTransientState();
+      return;
+    }
+    setProjects([]);
+    setDashboardMetrics(null);
+    setSelectedProjectId(null);
     refreshWorkspaceData();
-  }, [currentUser?.id, refreshWorkspaceData]);
+  }, [currentUser?.id, currentUser?.email, currentUser?.role, clearWorkspaceTransientState, refreshWorkspaceData]);
 
   // Fetch notifications exclusively from backend for the logged-in user
   // Manager role uses dedicated /api/manager/notifications; Admin/Employee endpoints remain untouched
@@ -1037,27 +1076,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     if (API_BASE_URL) return;
-    localStorage.setItem(STORAGE_KEYS.TIMESHEETS, JSON.stringify(timesheets));
-  }, [timesheets]);
-
-  useEffect(() => {
-    if (API_BASE_URL) return;
     localStorage.setItem(STORAGE_KEYS.ACTIVITIES, JSON.stringify(activities));
   }, [activities]);
 
   useEffect(() => {
-    if (API_BASE_URL) return;
-    localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(attendance));
-  }, [attendance]);
+    try {
+      localStorage.setItem(STORAGE_KEYS.SPRINTS, JSON.stringify(sprints));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sprints]);
 
-  useEffect(() => {
-    if (API_BASE_URL) return;
-    localStorage.setItem(STORAGE_KEYS.LEAVES, JSON.stringify(leaves));
-  }, [leaves]);
-
-  // Cross-tab real-time state synchronization for dashboard metrics
+  // Cross-tab real-time state synchronization for dashboard metrics (standalone mode only)
   useEffect(() => {
     const handleStorageSync = (e: StorageEvent) => {
+      if (API_BASE_URL) return;
       if (!e.newValue) return;
       try {
         const parsed = JSON.parse(e.newValue);
@@ -1069,17 +1102,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           case STORAGE_KEYS.CLIENTS:
             setClients(parsed as Client[]);
             break;
-          case STORAGE_KEYS.TIMESHEETS:
-            setTimesheets(parsed as TimesheetEntry[]);
-            break;
           case STORAGE_KEYS.ACTIVITIES:
             setActivities(normalizeActivities(parsed as ProjectActivity[]));
-            break;
-          case STORAGE_KEYS.ATTENDANCE:
-            setAttendance(parsed as AttendanceRecord[]);
-            break;
-          case STORAGE_KEYS.LEAVES:
-            setLeaves(parsed as LeaveApplication[]);
             break;
           default:
             break;
@@ -1111,6 +1135,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (API_BASE_URL) {
       try {
+        if (logoutPromiseRef.current) {
+          await logoutPromiseRef.current.catch(() => undefined);
+        }
+        workspaceRequestSeqRef.current += 1;
+        accessTokenRef.current = null;
         const response = await fetch(`${API_BASE_URL}/api/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1149,6 +1178,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           typeof data?.session?.expiresAt === 'number'
             ? data.session.expiresAt
             : now + INACTIVITY_TIMEOUT_MS;
+        clearWorkspaceTransientState();
+        setCurrentTab('Overview');
         rememberSessionRef.current = rememberSession;
         expiresAtRef.current = expiresAt;
         lastBackendRenewRef.current = now;
@@ -1162,6 +1193,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           lastActivityAt: now,
           expiresAt
         });
+        currentUserRef.current = authenticatedUser;
         setCurrentUser(authenticatedUser);
         return { success: true, user: authenticatedUser };
       } catch {
@@ -1200,6 +1232,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const safeUser = sanitizeUser(matchedUser);
     const now = Date.now();
     const expiresAt = now + INACTIVITY_TIMEOUT_MS;
+    clearWorkspaceTransientState();
+    setCurrentTab('Overview');
     rememberSessionRef.current = rememberSession;
     expiresAtRef.current = expiresAt;
     showWarningRef.current = false;
@@ -1212,6 +1246,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       lastActivityAt: now,
       expiresAt
     });
+    currentUserRef.current = safeUser;
     setCurrentUser(safeUser);
     return { success: true, user: safeUser };
   };
@@ -1221,6 +1256,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (API_BASE_URL) {
       try {
+        if (logoutPromiseRef.current) {
+          await logoutPromiseRef.current.catch(() => undefined);
+        }
+        workspaceRequestSeqRef.current += 1;
+        accessTokenRef.current = null;
         const response = await fetch(`${API_BASE_URL}/api/auth/register`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1250,6 +1290,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           typeof payload?.session?.expiresAt === 'number'
             ? payload.session.expiresAt
             : now + INACTIVITY_TIMEOUT_MS;
+        clearWorkspaceTransientState();
+        setCurrentTab('Overview');
         rememberSessionRef.current = true;
         expiresAtRef.current = expiresAt;
         lastBackendRenewRef.current = now;
@@ -1257,6 +1299,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setShowSessionWarning(false);
         setSessionExpiredMessage(null);
         writeSessionActivity(authenticatedUser.id, now, expiresAt, true);
+        postAuthSync({
+          type: 'LOGIN',
+          userId: authenticatedUser.id,
+          lastActivityAt: now,
+          expiresAt
+        });
+        currentUserRef.current = authenticatedUser;
         setCurrentUser(authenticatedUser);
         return { success: true, user: authenticatedUser };
       } catch {
@@ -1305,19 +1354,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUsers(prev => [newUser, ...prev]);
     saveSessionRef(safeUser.id, true);
     setCurrentUser(safeUser);
-
-    const newAttRecord: AttendanceRecord = {
-      id: `att_${Date.now()}`,
-      userId: newUser.id,
-      date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-      day: new Date().toLocaleDateString('en-US', { weekday: 'long' }),
-      punchIn: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      punchOut: '--:--',
-      breakDuration: '0 mins',
-      workingHours: 'Just started',
-      status: 'Present'
-    };
-    setAttendance(prev => [newAttRecord, ...prev]);
 
     return { success: true, user: safeUser };
   };
@@ -1496,6 +1532,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (msg.type === 'LOGOUT') {
             const reason = msg.reason === 'inactivity' ? 'inactivity' : 'manual';
             performLogout(reason, false);
+          } else if (msg.type === 'LOGIN' && typeof msg.userId === 'string' && msg.userId !== uid) {
+            workspaceRequestSeqRef.current += 1;
+            accessTokenRef.current = null;
+            expiresAtRef.current = 0;
+            showWarningRef.current = false;
+            currentUserRef.current = null;
+            clearWorkspaceTransientState();
+            setShowSessionWarning(false);
+            setCurrentTab('Overview');
+            setCurrentUser(null);
           } else if (msg.type === 'RENEW' && msg.userId === uid && typeof msg.expiresAt === 'number') {
             expiresAtRef.current = msg.expiresAt;
             showWarningRef.current = false;
@@ -1699,8 +1745,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // RBAC Permission checks
   const canCreateProject = currentUser?.role === 'ADMIN';
   const canDeleteProject = currentUser?.role === 'ADMIN';
-  const canManageUsers = currentUser?.role === 'ADMIN';
-  const canApproveTimesheets = currentUser?.role === 'ADMIN' || currentUser?.role === 'PROJECT_MANAGER';
 
   const searchGlobal = useCallback(
     async (query: string): Promise<GlobalSearchResults> => {
@@ -1712,7 +1756,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           const res = await fetch(
             `${API_BASE_URL}/api/search?q=${encodeURIComponent(q)}`,
-            { method: 'GET', headers: buildAuthHeaders(), credentials: 'include' }
+            { method: 'GET', headers: buildAuthHeaders(), credentials: 'include', cache: 'no-store' }
           );
           if (res.ok) {
             return (await res.json()) as GlobalSearchResults;
@@ -1724,16 +1768,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const lower = q.toLowerCase();
       const role = currentUser?.role || 'EMPLOYEE';
-      const accessible = projects.filter(p => {
-        if (role === 'ADMIN') return true;
-        if (role === 'PROJECT_MANAGER') {
-          return (
-            p.projectManagerId === currentUser?.id ||
-            p.teamMembers.some(m => m.employeeId === currentUser?.id)
-          );
-        }
-        return p.teamMembers.some(m => m.employeeId === currentUser?.id);
-      });
+      const accessible = projects.filter(p => canUserAccessProject(p, currentUser));
 
       return {
         projects: accessible
@@ -1799,7 +1834,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           .slice(0, 6)
       };
     },
-    [projects, clients, users, currentUser?.id, currentUser?.role, buildAuthHeaders]
+    [projects, clients, users, currentUser, buildAuthHeaders]
   );
 
   const appendActivity = useCallback(
@@ -2283,12 +2318,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const metaMap = readJiraMetaMap();
       const metaKey = `${projectId}:${taskId}`;
-      if (metaMap[metaKey]) {
+      if (metaMap[metaKey] || updates.issueType || updates.sprint !== undefined || updates.storyPoints !== undefined) {
         metaMap[metaKey] = {
-          ...metaMap[metaKey],
+          ...(metaMap[metaKey] || { isJiraIssue: true, issueType: updates.issueType || 'Task' }),
           ...(updates.issueType ? { issueType: updates.issueType } : {}),
           ...(updates.priority ? { priority: updates.priority } : {}),
           ...(updates.sprint !== undefined ? { sprint: updates.sprint } : {}),
+          ...(updates.storyPoints !== undefined ? { storyPoints: updates.storyPoints } : {}),
+          ...(updates.severity ? { severity: updates.severity } : {}),
+          ...(updates.acceptanceCriteria ? { acceptanceCriteria: updates.acceptanceCriteria } : {}),
+          ...(updates.estimatedHours !== undefined ? { estimatedHours: updates.estimatedHours } : {}),
+          ...(updates.type ? { type: updates.type } : {}),
           ...(updates.description !== undefined ? { description: updates.description } : {}),
           ...(updates.labels ? { labels: updates.labels } : {}),
           ...(updates.subtasks ? { subtasks: updates.subtasks } : {}),
@@ -2432,13 +2472,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           addedCandidates.find(t => t.name.trim() === taskData.name.trim()) ||
           addedCandidates[addedCandidates.length - 1];
 
-        if (createdTask && (taskData.isJiraIssue || taskData.issueType)) {
+        if (createdTask && (taskData.isJiraIssue || taskData.issueType || taskData.sprint || taskData.storyPoints !== undefined)) {
           const metaMap = readJiraMetaMap();
           metaMap[`${projectId}:${createdTask.id}`] = {
             isJiraIssue: true,
             issueType: taskData.issueType || 'Task',
             priority: taskData.priority,
             sprint: taskData.sprint,
+            storyPoints: taskData.storyPoints,
+            severity: taskData.severity,
+            acceptanceCriteria: taskData.acceptanceCriteria,
+            estimatedHours: taskData.estimatedHours,
+            type: taskData.type,
             description: taskData.description,
             reporterName: taskData.reporterName,
             labels: taskData.labels,
@@ -2621,244 +2666,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  // User management (Admin only)
-  const createUser = async (userData: Omit<User, 'id'>): Promise<LoginResult> => {
-    if (!currentUser || currentUser.role !== 'ADMIN') {
-      return {
-        success: false,
-        error: 'Only an authorized Administrator can create new accounts.'
-      };
-    }
-
-    const cleanName = userData.name.trim();
-    const cleanEmail = userData.email.trim();
-    const cleanEmailLower = cleanEmail.toLowerCase();
-    const emailPattern = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
-
-    if (!cleanName) {
-      return { success: false, error: 'Full Name is required.' };
-    }
-    if (!emailPattern.test(cleanEmail)) {
-      return { success: false, error: 'Please enter a valid official email address.' };
-    }
-    if (users.some(u => u.email.trim().toLowerCase() === cleanEmailLower)) {
-      return {
-        success: false,
-        error: `An account with email "${cleanEmail}" already exists.`
-      };
-    }
-    if (!userData.password || userData.password.length < 6) {
-      return {
-        success: false,
-        error: 'Password must be at least 6 characters long.'
-      };
-    }
-
-    if (API_BASE_URL) {
-      try {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json'
-        };
-        if (accessTokenRef.current) {
-          headers.Authorization = `Bearer ${accessTokenRef.current}`;
-        }
-
-        const response = await fetch(`${API_BASE_URL}/api/users`, {
-          method: 'POST',
-          headers,
-          credentials: 'include',
-          body: JSON.stringify({
-            name: cleanName,
-            email: cleanEmail,
-            password: userData.password,
-            role: userData.role,
-            title: userData.title.trim(),
-            department: userData.department.trim(),
-            status: userData.status || 'Active'
-          })
-        });
-
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          return {
-            success: false,
-            error:
-              payload?.detail ||
-              payload?.message ||
-              'Failed to create account in the database.'
-          };
-        }
-
-        const rawUser = (payload?.user ?? payload) as Record<string, unknown>;
-        const createdUser = sanitizeUser(
-          normalizeBackendUser({
-            ...rawUser,
-            name: rawUser?.name ?? cleanName,
-            email: rawUser?.email ?? cleanEmail,
-            role: rawUser?.role ?? userData.role,
-            title: rawUser?.title ?? userData.title,
-            department: rawUser?.department ?? userData.department,
-            status: rawUser?.status ?? userData.status
-          })
-        );
-
-        setUsers(prev => [...prev, createdUser]);
-        return { success: true, user: createdUser };
-      } catch {
-        return {
-          success: false,
-          error: 'Unable to reach FastAPI backend to store the new account.'
-        };
-      }
-    }
-
-    const newUser: User = {
-      ...userData,
-      id: `user_${Date.now()}`,
-      name: cleanName,
-      email: cleanEmail,
-      password: userData.password,
-      status: userData.status || 'Active',
-      joinDate:
-        userData.joinDate ||
-        new Date().toLocaleDateString('en-GB', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric'
-        })
-    };
-    setUsers(prev => [...prev, newUser]);
-    return { success: true, user: sanitizeUser(newUser) };
-  };
-
-  const updateUser = (id: string, updates: Partial<User>) => {
-    setUsers(prev => prev.map(u => (u.id === id ? { ...u, ...updates } : u)));
-    if (currentUser?.id === id) {
-      setCurrentUser(prev => (prev ? sanitizeUser({ ...prev, ...updates }) : null));
-    }
-
-    if (API_BASE_URL) {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json'
-      };
-      if (accessTokenRef.current) {
-        headers.Authorization = `Bearer ${accessTokenRef.current}`;
-      }
-      fetch(`${API_BASE_URL}/api/users/${encodeURIComponent(id)}`, {
-        method: 'PATCH',
-        headers,
-        credentials: 'include',
-        body: JSON.stringify(updates)
-      }).catch(() => {});
-    }
-  };
-
-  const deleteUser = (id: string) => {
-    if (id === currentUser?.id) return;
-    setUsers(prev => prev.filter(u => u.id !== id));
-
-    if (API_BASE_URL) {
-      const headers: Record<string, string> = {};
-      if (accessTokenRef.current) {
-        headers.Authorization = `Bearer ${accessTokenRef.current}`;
-      }
-      fetch(`${API_BASE_URL}/api/users/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers,
-        credentials: 'include'
-      }).catch(() => {});
-    }
-  };
-
-  const createClient = async (clientData: Omit<Client, 'id'>) => {
-    if (API_BASE_URL) {
-      const response = await fetch(`${API_BASE_URL}/api/clients`, {
-        method: 'POST',
-        headers: buildAuthHeaders(true),
-        credentials: 'include',
-        body: JSON.stringify(clientData)
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(payload?.detail || payload?.message || 'Failed to create client.');
-      }
-      if (payload?.client) {
-        setClients(prev => [...prev, payload.client as Client]);
-      }
-      return;
-    }
-
-    const newClient: Client = {
-      ...clientData,
-      id: `client_${Date.now()}`
-    };
-    setClients(prev => [...prev, newClient]);
-  };
-
-  // Timesheets
-  const addTimesheetEntry = (entryData: Omit<TimesheetEntry, 'id'>) => {
-    const newEntry: TimesheetEntry = {
-      ...entryData,
-      id: `ts_${Date.now()}`
-    };
-    setTimesheets(prev => [newEntry, ...prev]);
-
-    appendActivity(
-      newEntry.projectId,
-      'Time Log',
-      `logged ${newEntry.hours} hrs on ${newEntry.taskName}`,
-      newEntry.taskId || newEntry.taskName
-    );
-  };
-
-  const updateTimesheetEntry = (id: string, updates: Partial<Omit<TimesheetEntry, 'id'>>) => {
-    setTimesheets(prev => prev.map(ts => ts.id === id ? { ...ts, ...updates } : ts));
-  };
-
-  const deleteTimesheetEntry = (id: string) => {
-    setTimesheets(prev => prev.filter(ts => ts.id !== id));
-  };
-
-  const updateTimesheetStatus = (id: string, status: TimesheetEntry['status']) => {
-    const targetEntry = timesheets.find(ts => ts.id === id);
-    setTimesheets(prev => prev.map(ts => ts.id === id ? { ...ts, status } : ts));
-    if (targetEntry) {
-      appendActivity(
-        targetEntry.projectId,
-        'Time Log',
-        `marked ${targetEntry.hours} hrs timesheet for ${targetEntry.taskName} as ${status}`,
-        targetEntry.taskId || targetEntry.taskName
-      );
-    }
-  };
-
-  const submitTimesheetsForApproval = async (entries: TimesheetEntry[], weekLabel?: string) => {
-    if (!API_BASE_URL || !currentUser || entries.length === 0) return;
-    const byProject = new Map<string, { hours: number; count: number }>();
-    for (const entry of entries) {
-      const curr = byProject.get(entry.projectId) || { hours: 0, count: 0 };
-      curr.hours += Number(entry.hours || 0);
-      curr.count += 1;
-      byProject.set(entry.projectId, curr);
-    }
-
-    await Promise.all(
-      Array.from(byProject.entries()).map(([projectId, info]) =>
-        fetch(`${API_BASE_URL}/api/approvals/timesheets/submit`, {
-          method: 'POST',
-          headers: buildAuthHeaders(true),
-          credentials: 'include',
-          body: JSON.stringify({
-            projectId,
-            totalHours: info.hours,
-            entriesCount: info.count,
-            weekLabel
-          })
-        }).catch(() => {})
-      )
-    );
-  };
-
   const requestManagerApproval = async (data: {
     title: string;
     description: string;
@@ -2878,83 +2685,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Attendance management
-  const userAttendanceRecords = attendance.filter(a => a.userId === currentUser?.id);
-  const isClockedIn = userAttendanceRecords.length > 0 && userAttendanceRecords[0].punchOut === '--:--';
-
-  const clockIn = () => {
-    if (!currentUser) return;
-    const now = new Date();
-    const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const dateStr = now.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-    const dayStr = now.toLocaleDateString('en-US', { weekday: 'long' });
-
-    const newRecord: AttendanceRecord = {
-      id: `att_${Date.now()}`,
-      userId: currentUser.id,
-      date: dateStr,
-      day: dayStr,
-      punchIn: timeStr,
-      punchOut: '--:--',
-      breakDuration: '0m',
-      workingHours: 'Just started',
-      status: 'Present'
+  // Sprint Management operations
+  const createSprint = (sprintData: Omit<Sprint, 'id' | 'createdAt'>): Sprint => {
+    const newSprint: Sprint = {
+      ...sprintData,
+      id: `spr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString()
     };
-    setAttendance(prev => [newRecord, ...prev]);
+    setSprints(prev => [newSprint, ...prev]);
+    appendActivity(
+      sprintData.projectId,
+      'Milestone',
+      `created sprint "${sprintData.name}" (${sprintData.startDate || 'TBD'} - ${sprintData.endDate || 'TBD'})`,
+      newSprint.name
+    );
+    return newSprint;
   };
 
-  const clockOut = () => {
-    if (!currentUser) return;
-    const now = new Date();
-    const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-    setAttendance(prev => {
-      const userIndex = prev.findIndex(a => a.userId === currentUser.id && a.punchOut === '--:--');
-      if (userIndex === -1) return prev;
-      const updated = [...prev];
-      updated[userIndex] = {
-        ...updated[userIndex],
-        punchOut: timeStr,
-        workingHours: '8h 15m'
-      };
-      return updated;
-    });
-  };
-
-  // Leave management
-  const applyLeave = (leaveData: { type: string; startDate: string; endDate: string; days: number; reason: string }) => {
-    if (!currentUser) return;
-    const newLeave: LeaveApplication = {
-      id: `leave_${Date.now()}`,
-      userId: currentUser.id,
-      type: leaveData.type,
-      startDate: leaveData.startDate,
-      endDate: leaveData.endDate,
-      days: leaveData.days,
-      reason: leaveData.reason,
-      appliedOn: 'Today',
-      status: 'Pending'
-    };
-    setLeaves(prev => [newLeave, ...prev]);
-
-    if (API_BASE_URL) {
-      fetch(`${API_BASE_URL}/api/approvals/leaves/submit`, {
-        method: 'POST',
-        headers: buildAuthHeaders(true),
-        credentials: 'include',
-        body: JSON.stringify({
-          leaveType: leaveData.type,
-          startDate: leaveData.startDate,
-          endDate: leaveData.endDate,
-          days: leaveData.days,
-          reason: leaveData.reason
-        })
-      }).catch(() => {});
+  const updateSprint = (sprintId: string, updates: Partial<Sprint>) => {
+    const existing = sprints.find(s => s.id === sprintId);
+    setSprints(prev => prev.map(s => (s.id === sprintId ? { ...s, ...updates } : s)));
+    if (existing && updates.name && updates.name !== existing.name) {
+      // Update sprint name references on tasks in the same project
+      const targetProj = projects.find(p => p.id === existing.projectId);
+      if (targetProj) {
+        targetProj.tasks
+          .filter(t => (t.sprint || '').trim() === existing.name.trim())
+          .forEach(t => {
+            updateTask(targetProj.id, t.id, { sprint: updates.name }).catch(() => {});
+          });
+      }
     }
   };
 
-  const cancelLeave = (id: string) => {
-    setLeaves(prev => prev.filter(l => l.id !== id));
+  const deleteSprint = (sprintId: string) => {
+    const existing = sprints.find(s => s.id === sprintId);
+    setSprints(prev => prev.filter(s => s.id !== sprintId));
+    if (existing) {
+      const targetProj = projects.find(p => p.id === existing.projectId);
+      if (targetProj) {
+        targetProj.tasks
+          .filter(t => (t.sprint || '').trim() === existing.name.trim())
+          .forEach(t => {
+            updateTask(targetProj.id, t.id, { sprint: '' }).catch(() => {});
+          });
+      }
+    }
   };
 
   return (
@@ -2970,10 +2746,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         users,
         projects,
         clients,
-        timesheets,
         activities,
-        attendance,
-        leaves,
         login,
         register,
         changePassword,
@@ -2986,8 +2759,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         continueSession,
         canCreateProject,
         canDeleteProject,
-        canManageUsers,
-        canApproveTimesheets,
         refreshWorkspaceData,
         searchGlobal,
         createProject,
@@ -3005,23 +2776,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteTask,
         addTaskComment,
         reportTaskIssue,
-        createUser,
-        updateUser,
-        deleteUser,
-        createClient,
-        addTimesheetEntry,
-        updateTimesheetEntry,
-        deleteTimesheetEntry,
-        updateTimesheetStatus,
-        submitTimesheetsForApproval,
         requestManagerApproval,
-        clockIn,
-        clockOut,
-        isClockedIn,
-        applyLeave,
-        cancelLeave,
+        sprints,
+        createSprint,
+        updateSprint,
+        deleteSprint,
         selectedProjectId,
         setSelectedProjectId,
+        selectedWorkItemKey,
+        setSelectedWorkItemKey,
         currentTab,
         setCurrentTab,
         notifications,

@@ -14,30 +14,6 @@ export interface User {
   joinDate?: string;
 }
 
-export interface AttendanceRecord {
-  id: string;
-  userId: string;
-  date: string;
-  day: string;
-  punchIn: string;
-  punchOut: string;
-  breakDuration: string;
-  workingHours: string;
-  status: 'Present' | 'Late' | 'Half Day' | 'On Leave' | 'Holiday';
-}
-
-export interface LeaveApplication {
-  id: string;
-  userId: string;
-  type: string;
-  startDate: string;
-  endDate: string;
-  days: number;
-  reason: string;
-  appliedOn: string;
-  status: 'Approved' | 'Pending' | 'Rejected';
-}
-
 export interface Client {
   id: string;
   name: string;
@@ -107,9 +83,25 @@ export interface Task {
   isJiraIssue?: boolean;
   issueType?: 'Task' | 'Bug' | 'Story';
   sprint?: string;
+  storyPoints?: number;
+  severity?: 'Critical' | 'High' | 'Medium' | 'Low';
   reporterName?: string;
   updatedAt?: string;
   sourceTaskId?: string;
+}
+
+export type SprintStatus = 'Planning' | 'Active' | 'Completed';
+
+export interface Sprint {
+  id: string;
+  projectId: string;
+  name: string;
+  goal: string;
+  startDate: string;
+  endDate: string;
+  status: SprintStatus;
+  capacityPoints?: number;
+  createdAt?: string;
 }
 
 export interface Milestone {
@@ -146,20 +138,6 @@ export interface ProjectDocument {
   tags?: string[];
 }
 
-export interface TimesheetEntry {
-  id: string;
-  userId: string;
-  projectId: string;
-  projectName: string;
-  clientName: string;
-  taskId?: string;
-  taskName: string;
-  workDescription: string;
-  date: string;
-  hours: number;
-  status: 'Saved' | 'Submitted' | 'Approved' | 'Rejected';
-}
-
 export interface ProjectActivity {
   id: string;
   projectId: string;
@@ -181,6 +159,7 @@ export interface Project {
   clientId?: string;
   projectManagerId: string;
   projectManagerName: string;
+  projectManagerEmail?: string;
   projectManagerAvatar: string;
   description: string;
   startDate: string;

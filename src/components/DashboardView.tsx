@@ -3,9 +3,6 @@ import { useApp } from '../context/AppContext';
 import {
   FolderGit2,
   CheckCircle2,
-  Clock,
-  TrendingUp,
-  Calendar,
   Users,
   ArrowRight,
   ChevronRight,
@@ -13,7 +10,6 @@ import {
   Activity,
   Bell,
   Building2,
-  UserCheck,
   AlertTriangle,
   RefreshCw
 } from 'lucide-react';
@@ -24,23 +20,13 @@ interface DashboardViewProps {
   onSelectProject: (projectId: string) => void;
 }
 
-const LEAVE_QUOTA = {
-  PL: 18,
-  CL: 6,
-  SL: 7
-};
-
 export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onSelectProject }) => {
   const {
     currentUser,
     users,
     projects,
     clients,
-    timesheets,
     activities,
-    attendance,
-    leaves,
-    isClockedIn,
     unreadNotificationCount,
     isDataLoading,
     dataError,
@@ -160,59 +146,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onSele
     return [...msItems, ...taskItems].sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 8);
   }, [dashboardMetrics?.upcomingDeadlines, upcomingMilestones, pendingTasks]);
 
-  // Timesheet metrics
+  // Project IDs available to the current user, used to scope activity.
   const accessibleProjectIds = useMemo(
     () => new Set(userAccessibleProjects.map(p => p.id)),
     [userAccessibleProjects]
-  );
-  const userTimesheets = timesheets.filter(t => t.userId === currentUser?.id);
-  const totalHoursLogged = userTimesheets.reduce((acc, curr) => acc + curr.hours, 0);
-  const approvedHours = userTimesheets
-    .filter(t => t.status === 'Approved')
-    .reduce((acc, curr) => acc + curr.hours, 0);
-  const pendingApprovalTimesheets = timesheets.filter(
-    t =>
-      (t.status === 'Submitted' || t.status === 'Saved') &&
-      (role === 'ADMIN'
-        ? true
-        : role === 'PROJECT_MANAGER'
-        ? accessibleProjectIds.has(t.projectId)
-        : t.userId === currentUser?.id)
-  );
-
-  // Leave balance computed dynamically from approved leave applications
-  const userLeaves = leaves.filter(l => l.userId === currentUser?.id);
-  const usedLeaveByType = useMemo(() => {
-    return userLeaves
-      .filter(l => l.status === 'Approved')
-      .reduce(
-        (acc, l) => {
-          const typeLower = l.type.toLowerCase();
-          if (typeLower.includes('privilege') || typeLower.includes('(pl)')) acc.PL += l.days;
-          else if (typeLower.includes('casual') || typeLower.includes('(cl)')) acc.CL += l.days;
-          else if (typeLower.includes('sick') || typeLower.includes('(sl)')) acc.SL += l.days;
-          return acc;
-        },
-        { PL: 0, CL: 0, SL: 0 }
-      );
-  }, [userLeaves]);
-
-  const remainingPL = Math.max(0, LEAVE_QUOTA.PL - usedLeaveByType.PL);
-  const remainingCL = Math.max(0, LEAVE_QUOTA.CL - usedLeaveByType.CL);
-  const remainingSL = Math.max(0, LEAVE_QUOTA.SL - usedLeaveByType.SL);
-  const totalRemainingLeave = remainingPL + remainingCL + remainingSL;
-  const pendingLeavesCount =
-    role === 'ADMIN' || role === 'PROJECT_MANAGER'
-      ? leaves.filter(l => l.status === 'Pending').length
-      : userLeaves.filter(l => l.status === 'Pending').length;
-
-  // Attendance metrics
-  const userAttendance = attendance.filter(a => a.userId === currentUser?.id);
-  const activeAttendance = userAttendance.find(a => a.punchOut === '--:--');
-  const latestAttendance = userAttendance[0];
-  const clockedInUserIds = useMemo(
-    () => new Set(attendance.filter(a => a.punchOut === '--:--').map(a => a.userId)),
-    [attendance]
   );
 
   // Workforce & client metrics
@@ -277,7 +214,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onSele
       )}
 
       {/* Primary Metric Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         <div
           onClick={() => onNavigate('my_projects')}
           className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200 shadow-xs hover:border-blue-400 transition cursor-pointer group"
@@ -320,49 +257,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onSele
           </div>
         </div>
 
-        <div
-          onClick={() => onNavigate('timesheet')}
-          className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200 shadow-xs hover:border-blue-400 transition cursor-pointer group"
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[11px] font-semibold text-slate-500">Hours Logged</span>
-            <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center group-hover:scale-105 transition">
-              <Clock className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums leading-tight">
-            {totalHoursLogged.toFixed(1)} hrs
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
-            <span className="text-emerald-600 font-semibold flex items-center">
-              <TrendingUp className="w-3 h-3 mr-0.5" />{' '}
-              {totalHoursLogged > 0 ? Math.min(100, Math.round((totalHoursLogged / 40) * 100)) : 0}%
-            </span>
-            <span>of 40h</span>
-            <span>•</span>
-            <span>{approvedHours.toFixed(1)}h approved</span>
-          </div>
-        </div>
 
-        <div
-          onClick={() => onNavigate('leave')}
-          className="bg-white px-3.5 py-2.5 rounded-xl border border-slate-200 shadow-xs hover:border-blue-400 transition cursor-pointer group"
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[11px] font-semibold text-slate-500">Leave Balance</span>
-            <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center group-hover:scale-105 transition">
-              <Calendar className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="text-xl font-bold text-slate-900 tabular-nums leading-tight">{totalRemainingLeave} Days</div>
-          <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
-            <span className="text-blue-600 font-semibold">{remainingPL} PL</span>
-            <span>•</span>
-            <span>{remainingCL} CL</span>
-            <span>•</span>
-            <span>{remainingSL} SL</span>
-          </div>
-        </div>
       </div>
 
       {/* Live Operations & Workforce Summary Strip */}
@@ -386,30 +281,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onSele
           </div>
           <div className="w-7 h-7 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
             <Flag className="w-3.5 h-3.5" />
-          </div>
-        </div>
-
-        <div
-          onClick={() => onNavigate('attendance')}
-          className="bg-white px-3.5 py-2 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between gap-2 hover:border-blue-300 transition cursor-pointer"
-        >
-          <div className="min-w-0">
-            <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide">Attendance Today</div>
-            <div className="text-xs font-bold text-slate-900 truncate">
-              {isClockedIn
-                ? `Clocked In (${activeAttendance?.punchIn || 'Active'})`
-                : latestAttendance
-                ? `Last Out: ${latestAttendance.punchOut !== '--:--' ? latestAttendance.punchOut : latestAttendance.punchIn}`
-                : 'Not Clocked In'}
-            </div>
-            <div className="text-[10px] text-slate-500">
-              {role === 'ADMIN'
-                ? `${clockedInUserIds.size} of ${activeUsersCount} on duty`
-                : `${userAttendance.length} logged days`}
-            </div>
-          </div>
-          <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-            <UserCheck className="w-3.5 h-3.5" />
           </div>
         </div>
 
@@ -443,7 +314,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate, onSele
               {unreadNotificationCount} Unread Alerts
             </div>
             <div className="text-[10px] text-slate-500">
-              {pendingLeavesCount} leaves • {pendingApprovalTimesheets.length} timesheets
+              Project and task notifications
             </div>
           </div>
           <div className="w-7 h-7 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">

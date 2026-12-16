@@ -1,34 +1,36 @@
 import React, { useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { AppNotification, User } from './types';
-import { Clock, LogOut, Shield } from 'lucide-react';
+import { Timer, Clock, LogOut } from 'lucide-react';
 import { LoginPage } from './components/LoginPage';
 import { Sidebar } from './components/Sidebar';
 import { Topbar } from './components/Topbar';
 import { MyProjectsView } from './components/MyProjectsView';
-import { CreateProjectView } from './components/CreateProjectView';
 import { ProjectDetailView } from './components/ProjectDetailView';
 import { TaskBoardView } from './components/TaskBoardView';
-import { TimesheetView } from './components/TimesheetView';
 import { ReportsView } from './components/ReportsView';
 import { DashboardView } from './components/DashboardView';
-import { ProfileView } from './components/ProfileView';
-import { AttendanceView } from './components/AttendanceView';
-import { LeaveView } from './components/LeaveView';
 import { HRMSExtrasView } from './components/HRMSExtrasView';
 import { NotificationsView } from './components/NotificationsView';
+import { BacklogWorkItemsView } from './components/BacklogWorkItemsView';
+
+import { TeamManagementView } from './components/TeamManagementView';
 
 type ViewType =
   | 'dashboard'
-  | 'profile'
   | 'notifications'
-  | 'attendance'
-  | 'leave'
   | 'my_projects'
-  | 'create_project'
   | 'project_detail'
   | 'task_board'
-  | 'timesheet'
+  | 'product_backlog'
+  | 'work_item_details'
+  | 'create_story'
+  | 'create_task'
+  | 'create_bug'
+  | 'sprint_list'
+  | 'sprint_planning'
+  | 'boards'
+  | 'team_management'
   | 'reports'
   | 'settings';
 
@@ -42,24 +44,32 @@ function getPathForView(view: ViewType, role: User['role']): string {
   switch (view) {
     case 'dashboard':
       return getDashboardPathForRole(role);
-    case 'profile':
-      return '/profile';
     case 'notifications':
       return '/notifications';
-    case 'attendance':
-      return '/attendance';
-    case 'leave':
-      return '/leave';
     case 'my_projects':
       return '/projects';
-    case 'create_project':
-      return '/projects/create';
     case 'project_detail':
       return '/projects/detail';
     case 'task_board':
       return '/tasks';
-    case 'timesheet':
-      return '/timesheets';
+    case 'product_backlog':
+      return '/backlog';
+    case 'work_item_details':
+      return '/work-items/details';
+    case 'create_story':
+      return '/work-items/create-story';
+    case 'create_task':
+      return '/work-items/create-task';
+    case 'create_bug':
+      return '/work-items/create-bug';
+    case 'sprint_list':
+      return '/sprints';
+    case 'sprint_planning':
+      return '/sprints/planning';
+    case 'boards':
+      return '/boards';
+    case 'team_management':
+      return '/team-management';
     case 'reports':
       return '/reports';
     case 'settings':
@@ -93,19 +103,19 @@ function resolveViewFromPath(pathname: string, role: User['role']): { view: View
       : { view: 'dashboard', redirectPath: roleDashboardPath };
   }
 
-  if (clean === '/profile') return { view: 'profile' };
   if (clean === '/notifications') return { view: 'notifications' };
-  if (clean === '/attendance') return { view: 'attendance' };
-  if (clean === '/leave') return { view: 'leave' };
   if (clean === '/projects' || clean === '/my-projects') return { view: 'my_projects' };
-  if (clean === '/projects/create' || clean === '/create-project') {
-    return role === 'ADMIN'
-      ? { view: 'create_project' }
-      : { view: 'my_projects', redirectPath: '/projects' };
-  }
   if (clean === '/projects/detail') return { view: 'project_detail' };
   if (clean === '/tasks' || clean === '/task-board') return { view: 'task_board' };
-  if (clean === '/timesheets' || clean === '/timesheet') return { view: 'timesheet' };
+  if (clean === '/backlog' || clean === '/product-backlog') return { view: 'product_backlog' };
+  if (clean === '/work-items/details') return { view: 'work_item_details' };
+  if (clean === '/work-items/create-story') return { view: 'create_story' };
+  if (clean === '/work-items/create-task') return { view: 'create_task' };
+  if (clean === '/work-items/create-bug') return { view: 'create_bug' };
+  if (clean === '/sprints' || clean === '/sprint-list') return { view: 'sprint_list' };
+  if (clean === '/sprints/planning' || clean === '/sprint-planning') return { view: 'sprint_planning' };
+  if (clean === '/boards') return { view: 'boards' };
+  if (clean === '/team-management' || clean === '/team') return { view: 'team_management' };
   if (clean === '/reports') return { view: 'reports' };
   if (clean === '/settings') return { view: 'settings' };
 
@@ -170,20 +180,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ currentUser }) => {
   };
 
   const handleNavigate = (view: string) => {
-    if (
-      view === 'admin_users' ||
-      view === 'admin_clients' ||
-      view === 'performance' ||
-      view === 'learning' ||
-      view === 'expenses' ||
-      view === 'support'
-    ) {
-      return;
-    }
-    let targetView = view as ViewType;
-    if (view === 'create_project' && currentUser.role !== 'ADMIN') {
-      targetView = 'my_projects';
-    }
+    const targetView = view as ViewType;
     setDetailTaskId(null);
     setCurrentView(targetView);
     const nextPath = getPathForView(targetView, currentUser.role);
@@ -195,22 +192,6 @@ const MainLayout: React.FC<MainLayoutProps> = ({ currentUser }) => {
   const handleOpenNotification = (notification: AppNotification) => {
     if (!notification.isRead) {
       markNotificationAsRead(notification.id);
-    }
-    if (
-      notification.targetView === 'timesheet' ||
-      notification.eventType === 'TIMESHEET_APPROVAL_REQUIRED' ||
-      notification.actionUrl?.startsWith('/timesheets')
-    ) {
-      handleNavigate('timesheet');
-      return;
-    }
-    if (
-      notification.targetView === 'leave' ||
-      notification.eventType === 'LEAVE_REQUEST_SUBMITTED' ||
-      notification.actionUrl?.startsWith('/leave')
-    ) {
-      handleNavigate('leave');
-      return;
     }
     if (notification.projectId) {
       if (notification.taskId) {
@@ -251,47 +232,12 @@ const MainLayout: React.FC<MainLayoutProps> = ({ currentUser }) => {
             />
           )}
 
-          {currentView === 'profile' && <ProfileView />}
-
           {currentView === 'notifications' && (
-            <NotificationsView onOpenNotification={handleOpenNotification} />
+            <NotificationsView  />
           )}
-
-          {currentView === 'attendance' && <AttendanceView />}
-
-          {currentView === 'leave' && <LeaveView />}
 
           {currentView === 'my_projects' && (
-            <MyProjectsView
-              onSelectProject={handleSelectProject}
-              onOpenCreateModal={() => handleNavigate('create_project')}
-            />
-          )}
-
-          {currentView === 'create_project' && (
-            currentUser.role === 'ADMIN' ? (
-              <CreateProjectView
-                onSuccess={() => {
-                  handleNavigate('my_projects');
-                }}
-              />
-            ) : (
-              <div className="p-8 max-w-2xl mx-auto mt-12 bg-white rounded-2xl border border-slate-200 shadow-sm text-center p-10">
-                <div className="w-16 h-16 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-4">
-                  <Shield className="w-8 h-8" />
-                </div>
-                <h2 className="text-xl font-bold text-slate-900 mb-2">Access Restricted</h2>
-                <p className="text-xs text-slate-500 mb-6 max-w-md mx-auto">
-                  Only System Administrators can create new projects and assign team members. You are currently logged in as <span className="font-semibold text-slate-800">{currentUser.name}</span> ({currentUser.role}).
-                </p>
-                <button
-                  onClick={() => handleNavigate('dashboard')}
-                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-xs"
-                >
-                  Return to Dashboard
-                </button>
-              </div>
-            )
+            <MyProjectsView onSelectProject={handleSelectProject} />
           )}
 
           {currentView === 'project_detail' && (
@@ -315,7 +261,51 @@ const MainLayout: React.FC<MainLayoutProps> = ({ currentUser }) => {
             />
           )}
 
-          {currentView === 'timesheet' && <TimesheetView />}
+          {(currentView === 'product_backlog' ||
+            currentView === 'work_item_details' ||
+            currentView === 'create_story' ||
+            currentView === 'create_task' ||
+            currentView === 'create_bug') && (
+            <BacklogWorkItemsView
+              mode={currentView}
+              onNavigate={handleNavigate}
+              onSelectProject={handleSelectProject}
+            />
+          )}
+
+          {(currentView === 'sprint_list' || currentView === 'sprint_planning') && (
+            <div className="px-6 py-8 max-w-4xl mx-auto">
+              <div className="bg-white rounded-xl border border-slate-200 p-8 text-center space-y-3 shadow-2xs">
+                <div className="w-12 h-12 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
+                  <Timer className="w-6 h-6" />
+                </div>
+                <h1 className="text-lg font-bold text-slate-900">
+                  {currentView === 'sprint_list' ? 'Sprint List' : 'Sprint Planning'}
+                </h1>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Sprint Management features are currently turned off. Use Product Backlog or Boards to manage your work items.
+                </p>
+                <div className="flex items-center justify-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('product_backlog')}
+                    className="px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold transition cursor-pointer"
+                  >
+                    Go to Product Backlog
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('boards')}
+                    className="px-4 py-2 bg-[#1665ff] hover:bg-[#0f54db] text-white rounded-lg text-xs font-semibold transition cursor-pointer"
+                  >
+                    Open Boards
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+        
 
           {currentView === 'reports' && (
             <ReportsView
@@ -331,14 +321,14 @@ const MainLayout: React.FC<MainLayoutProps> = ({ currentUser }) => {
       {/* Session Expiry Warning Popup */}
       {showSessionWarning && (
         <div
-          className="fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-100 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="session-timeout-title"
           aria-describedby="session-timeout-desc"
         >
           <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden">
-            <div className="h-1.5 w-full bg-gradient-to-r from-[#002266] via-[#0b5ed7] to-[#d90429]" />
+            <div className="h-1.5 w-full bg-linear-to-r from-[#002266] via-[#0b5ed7] to-[#d90429]" />
             <div className="p-6 space-y-5">
               <div className="flex items-start gap-3.5">
                 <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shrink-0">
@@ -427,7 +417,12 @@ const AppContent: React.FC = () => {
     return <LoginPage />;
   }
 
-  return <MainLayout key={currentUser.id} currentUser={currentUser} />;
+  return (
+    <MainLayout
+      key={`${currentUser.id}:${currentUser.email}:${currentUser.role}`}
+      currentUser={currentUser}
+    />
+  );
 };
 
 export default function App() {

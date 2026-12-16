@@ -1,21 +1,22 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   LayoutDashboard,
-  User,
-  Calendar,
-  CalendarDays,
-  Clock,
   FolderGit2,
-  TrendingUp,
-  GraduationCap,
-  Receipt,
-  HelpCircle,
-  Settings,
-  Headphones,
-  Users,
-  Shield,
+  Kanban,
   Layers,
+  ListTodo,
+  FileSearch,
+  BookOpen,
+  CheckSquare,
+  Bug,
+  Timer,
+  ListChecks,
+  CalendarRange,
+  Columns3,
+  Users,
+  BarChart3,
+  Settings,
   ChevronDown,
   LogOut
 } from 'lucide-react';
@@ -26,14 +27,34 @@ interface SidebarProps {
   isProjectsOpen?: boolean;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ currentView, onNavigate }) => {
-  const { currentUser, logout } = useApp();
-  const [projectsExpanded, setProjectsExpanded] = React.useState(true);
+const PROJECT_VIEWS = new Set(['my_projects', 'project_detail', 'task_board']);
+const BACKLOG_VIEWS = new Set([
+  'product_backlog',
+  'work_item_details',
+  'create_story',
+  'create_task',
+  'create_bug'
+]);
+const SPRINT_VIEWS = new Set(['sprint_list', 'sprint_planning']);
 
-  const role = currentUser?.role || 'EMPLOYEE';
+export const Sidebar: React.FC<SidebarProps> = ({ currentView, onNavigate }) => {
+  const { logout } = useApp();
+  const [projectsExpanded, setProjectsExpanded] = useState(true);
+  const [backlogExpanded, setBacklogExpanded] = useState(true);
+  const [sprintExpanded, setSprintExpanded] = useState(true);
+
+  useEffect(() => {
+    if (PROJECT_VIEWS.has(currentView)) setProjectsExpanded(true);
+    if (BACKLOG_VIEWS.has(currentView)) setBacklogExpanded(true);
+    if (SPRINT_VIEWS.has(currentView)) setSprintExpanded(true);
+  }, [currentView]);
+
+  const isProjectsGroupActive = PROJECT_VIEWS.has(currentView);
+  const isBacklogGroupActive = BACKLOG_VIEWS.has(currentView);
+  const isSprintGroupActive = SPRINT_VIEWS.has(currentView);
 
   return (
-    <aside className="w-56 bg-[#08152b] text-slate-300 flex flex-col shrink-0 min-h-screen select-none border-r border-slate-800/80">
+    <aside className="w-60 bg-[#08152b] text-slate-300 flex flex-col shrink-0 min-h-screen select-none border-r border-slate-800/80">
       {/* Top Logo branding */}
       <div className="h-12 flex items-center px-3.5 border-b border-slate-800/60 shrink-0">
         <div className="flex flex-col items-center justify-center">
@@ -133,227 +154,285 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onNavigate }) => 
       </div>
 
       {/* Navigation links */}
-      <div className="flex-1 py-2 px-2.5 space-y-0.5 overflow-y-auto">
-        {/* Core HRMS menu */}
+      <nav className="flex-1 py-2.5 px-2.5 space-y-1 overflow-y-auto" aria-label="Main navigation">
+        {/* 1. Dashboard */}
         <button
+          type="button"
           onClick={() => onNavigate('dashboard')}
-          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition ${
-            currentView === 'dashboard' ? 'bg-blue-600 text-white shadow-sm' : 'hover:bg-slate-800/70 text-slate-300'
+          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition whitespace-nowrap ${
+            currentView === 'dashboard'
+              ? 'bg-blue-600 text-white shadow-sm'
+              : 'hover:bg-slate-800/70 text-slate-300 hover:text-white'
           }`}
         >
           <LayoutDashboard className="w-4 h-4 shrink-0" />
-          <span>Dashboard</span>
+          <span className="truncate">Dashboard</span>
         </button>
 
-        <button
-          onClick={() => onNavigate('profile')}
-          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition ${
-            currentView === 'profile' ? 'bg-blue-600 text-white shadow-sm' : 'hover:bg-slate-800/70 text-slate-300'
-          }`}
-        >
-          <User className="w-4 h-4 shrink-0" />
-          <span>My Profile</span>
-        </button>
-
-        <button
-          onClick={() => onNavigate('attendance')}
-          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition ${
-            currentView === 'attendance' ? 'bg-blue-600 text-white shadow-sm' : 'hover:bg-slate-800/70 text-slate-300'
-          }`}
-        >
-          <Calendar className="w-4 h-4 shrink-0" />
-          <span>Attendance</span>
-        </button>
-
-        <button
-          onClick={() => onNavigate('leave')}
-          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition ${
-            currentView === 'leave' ? 'bg-blue-600 text-white shadow-sm' : 'hover:bg-slate-800/70 text-slate-300'
-          }`}
-        >
-          <CalendarDays className="w-4 h-4 shrink-0" />
-          <span>Leave</span>
-        </button>
-
-        <button
-          onClick={() => onNavigate('timesheet')}
-          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition ${
-            currentView === 'timesheet' || currentView === 'timesheet_calendar'
-              ? 'bg-blue-600 text-white shadow-sm'
-              : 'hover:bg-slate-800/70 text-slate-300'
-          }`}
-        >
-          <Clock className="w-4 h-4 shrink-0" />
-          <span>Timesheet</span>
-        </button>
-
-        {/* Projects dropdown group */}
-        <div className="pt-1">
+        {/* 2. Projects (Preserving Projects + Create Project + Task Board) */}
+        <div className="pt-0.5">
           <button
+            type="button"
             onClick={() => setProjectsExpanded(!projectsExpanded)}
-            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[13px] font-medium bg-blue-600/20 text-blue-400 hover:bg-blue-600/30 transition"
+            aria-expanded={projectsExpanded}
+            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium transition whitespace-nowrap ${
+              isProjectsGroupActive
+                ? 'bg-blue-600/20 text-blue-300 hover:bg-blue-600/30'
+                : 'hover:bg-slate-800/70 text-slate-300 hover:text-white'
+            }`}
           >
-            <div className="flex items-center gap-2.5">
-              <FolderGit2 className="w-4 h-4 shrink-0 text-blue-400" />
-              <span>Projects</span>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <FolderGit2 className={`w-4 h-4 shrink-0 ${isProjectsGroupActive ? 'text-blue-400' : 'text-slate-400'}`} />
+              <span className="truncate">Projects</span>
             </div>
-            <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${projectsExpanded ? 'rotate-180' : ''}`} />
+            <ChevronDown
+              className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                projectsExpanded ? 'rotate-180' : ''
+              }`}
+            />
           </button>
 
           {projectsExpanded && (
-            <div className="mt-0.5 pl-5 pr-1 space-y-0.5">
-              {/* Admin ONLY specific sub-menu */}
-              {role === 'ADMIN' && (
-                <button
-                  onClick={() => onNavigate('create_project')}
-                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition ${
-                    currentView === 'create_project'
-                      ? 'bg-blue-600 text-white font-semibold'
-                      : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                  <span>Create Project</span>
-                </button>
-              )}
-
+            <div className="mt-0.5 pl-4 pr-1 space-y-0.5 border-l border-slate-800/80 ml-4">
               <button
+                type="button"
                 onClick={() => onNavigate('my_projects')}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition ${
-                  currentView === 'my_projects'
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  currentView === 'my_projects' || currentView === 'project_detail'
                     ? 'bg-blue-600 text-white font-semibold'
                     : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
                 }`}
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                <span>My Projects</span>
+                <FolderGit2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Projects</span>
               </button>
 
               <button
-                onClick={() => onNavigate('timesheet')}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition ${
-                  currentView === 'timesheet'
-                    ? 'bg-blue-600 text-white font-semibold'
-                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
-                }`}
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                <span>My Timesheet</span>
-              </button>
-
-              <button
+                type="button"
                 onClick={() => onNavigate('task_board')}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition ${
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
                   currentView === 'task_board'
                     ? 'bg-blue-600 text-white font-semibold'
                     : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
                 }`}
               >
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                <span>Task Board</span>
-              </button>
-
-              <button
-                onClick={() => onNavigate('reports')}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition ${
-                  currentView === 'reports'
-                    ? 'bg-blue-600 text-white font-semibold'
-                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
-                }`}
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                <span>Reports</span>
+                <Kanban className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Task Board</span>
               </button>
             </div>
           )}
         </div>
 
-        {/* Admin Management Section */}
-        {role === 'ADMIN' && (
-          <div className="pt-2 border-t border-slate-800/60 mt-2 space-y-0.5">
-            <div className="px-2.5 pb-0.5 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-              Administration
+        {/* 3. Backlog & Work Items */}
+        <div className="pt-0.5">
+          <button
+            type="button"
+            onClick={() => setBacklogExpanded(!backlogExpanded)}
+            aria-expanded={backlogExpanded}
+            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium transition whitespace-nowrap ${
+              isBacklogGroupActive
+                ? 'bg-blue-600/20 text-blue-300 hover:bg-blue-600/30'
+                : 'hover:bg-slate-800/70 text-slate-300 hover:text-white'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Layers className={`w-4 h-4 shrink-0 ${isBacklogGroupActive ? 'text-blue-400' : 'text-slate-400'}`} />
+              <span className="truncate">Backlog & Work Items</span>
             </div>
-            <button
-              type="button"
-              aria-disabled="true"
-              className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-slate-300 cursor-default"
-            >
-              <Users className="w-4 h-4 shrink-0 text-amber-400" />
-              <span className="truncate">User & Role Management</span>
-            </button>
-            <button
-              type="button"
-              aria-disabled="true"
-              className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-slate-300 cursor-default"
-            >
-              <Shield className="w-4 h-4 shrink-0 text-emerald-400" />
-              <span className="truncate">Client Management</span>
-            </button>
-          </div>
-        )}
+            <ChevronDown
+              className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                backlogExpanded ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
 
-        {/* Secondary HRMS links */}
+          {backlogExpanded && (
+            <div className="mt-0.5 pl-4 pr-1 space-y-0.5 border-l border-slate-800/80 ml-4">
+              <button
+                type="button"
+                onClick={() => onNavigate('create_story')}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  currentView === 'create_story'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Create User Story</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('create_task')}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  currentView === 'create_task'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
+                }`}
+              >
+                <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Create Task</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('create_bug')}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  currentView === 'create_bug'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
+                }`}
+              >
+                <Bug className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Create Bug</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('product_backlog')}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  currentView === 'product_backlog'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
+                }`}
+              >
+                <ListTodo className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Product Backlog</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('work_item_details')}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  currentView === 'work_item_details'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
+                }`}
+              >
+                <FileSearch className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Work Item Details</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* 4. Sprint Management */}
+        <div className="pt-0.5">
+          <button
+            type="button"
+            onClick={() => setSprintExpanded(!sprintExpanded)}
+            aria-expanded={sprintExpanded}
+            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium transition whitespace-nowrap ${
+              isSprintGroupActive
+                ? 'bg-blue-600/20 text-blue-300 hover:bg-blue-600/30'
+                : 'hover:bg-slate-800/70 text-slate-300 hover:text-white'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Timer className={`w-4 h-4 shrink-0 ${isSprintGroupActive ? 'text-blue-400' : 'text-slate-400'}`} />
+              <span className="truncate">Sprint Management</span>
+            </div>
+            <ChevronDown
+              className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                sprintExpanded ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {sprintExpanded && (
+            <div className="mt-0.5 pl-4 pr-1 space-y-0.5 border-l border-slate-800/80 ml-4">
+              <button
+                type="button"
+                onClick={() => onNavigate('sprint_list')}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  currentView === 'sprint_list'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
+                }`}
+              >
+                <ListChecks className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Sprint List</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('sprint_planning')}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  currentView === 'sprint_planning'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
+                }`}
+              >
+                <CalendarRange className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Sprint Planning</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* 5. Boards */}
+        <button
+          type="button"
+          onClick={() => onNavigate('boards')}
+          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition whitespace-nowrap ${
+            currentView === 'boards'
+              ? 'bg-blue-600 text-white shadow-sm'
+              : 'hover:bg-slate-800/70 text-slate-300 hover:text-white'
+          }`}
+        >
+          <Columns3 className="w-4 h-4 shrink-0" />
+          <span className="truncate">Boards</span>
+        </button>
+
+        {/* 6. Team Management */}
+        <button
+          type="button"
+          onClick={() => onNavigate('team_management')}
+          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition whitespace-nowrap ${
+            currentView === 'team_management'
+              ? 'bg-blue-600 text-white shadow-sm'
+              : 'hover:bg-slate-800/70 text-slate-300 hover:text-white'
+          }`}
+        >
+          <Users className="w-4 h-4 shrink-0" />
+          <span className="truncate">Team Management</span>
+        </button>
+
+        {/* 7. Reports (Preserved) */}
+        <button
+          type="button"
+          onClick={() => onNavigate('reports')}
+          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition whitespace-nowrap ${
+            currentView === 'reports'
+              ? 'bg-blue-600 text-white shadow-sm'
+              : 'hover:bg-slate-800/70 text-slate-300 hover:text-white'
+          }`}
+        >
+          <BarChart3 className="w-4 h-4 shrink-0" />
+          <span className="truncate">Reports</span>
+        </button>
+
+        {/* 8. Settings */}
         <div className="pt-2 border-t border-slate-800/60 mt-2 space-y-0.5">
           <button
             type="button"
-            aria-disabled="true"
-            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-slate-400 cursor-default"
-          >
-            <TrendingUp className="w-4 h-4 shrink-0" />
-            <span>Performance</span>
-          </button>
-          <button
-            type="button"
-            aria-disabled="true"
-            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-slate-400 cursor-default"
-          >
-            <GraduationCap className="w-4 h-4 shrink-0" />
-            <span>Learning</span>
-          </button>
-          <button
-            type="button"
-            aria-disabled="true"
-            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-slate-400 cursor-default"
-          >
-            <Receipt className="w-4 h-4 shrink-0" />
-            <span>Expenses</span>
-          </button>
-          <button
-            type="button"
-            aria-disabled="true"
-            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-slate-400 cursor-default"
-          >
-            <HelpCircle className="w-4 h-4 shrink-0" />
-            <span>Help & Support</span>
-          </button>
-          <button
             onClick={() => onNavigate('settings')}
-            className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition ${
+            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition whitespace-nowrap ${
               currentView === 'settings'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'hover:bg-slate-800/70 text-slate-400 hover:text-slate-200'
             }`}
           >
             <Settings className="w-4 h-4 shrink-0" />
-            <span>Settings</span>
+            <span className="truncate">Settings</span>
           </button>
         </div>
-      </div>
+      </nav>
 
-      {/* Need Help & Sign Out footer card matching mockup */}
+      {/* Sign Out footer */}
       <div className="p-2.5 border-t border-slate-800/60 space-y-1.5 shrink-0">
-        <div className="px-2.5 py-2 bg-slate-900/80 rounded-lg border border-slate-800 flex items-center gap-2.5 cursor-default">
-          <div className="w-7 h-7 rounded-full bg-blue-500/20 text-blue-400 flex items-center justify-center shrink-0">
-            <Headphones className="w-3.5 h-3.5" />
-          </div>
-          <div className="leading-tight">
-            <div className="text-[11px] font-semibold text-white">Need Help?</div>
-            <div className="text-[10px] text-slate-400">Contact Support</div>
-          </div>
-        </div>
-
         <button
+          type="button"
           onClick={logout}
           className="w-full flex items-center justify-center gap-2 py-1.5 px-2.5 rounded-lg text-xs font-medium text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 border border-slate-800 hover:border-rose-500/20 transition cursor-pointer"
         >

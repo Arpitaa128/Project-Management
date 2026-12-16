@@ -1,10 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp, GlobalSearchResults } from '../context/AppContext';
+import { AppNotification, NotificationPriority } from '../types';
 import {
   Search,
   Bell,
   Settings,
-  HelpCircle,
   Menu,
   ChevronDown,
   LogOut,
@@ -26,6 +26,7 @@ interface TopbarProps {
   onSearch?: (term: string) => void;
   onNavigate?: (view: string) => void;
   onSelectProject?: (projectId: string) => void;
+  onOpenNotification?: (notification: AppNotification) => void;
 }
 
 function formatNotificationTimestamp(raw: string): string {
@@ -40,12 +41,23 @@ function formatNotificationTimestamp(raw: string): string {
   });
 }
 
+function getPriorityBadgeClass(priority?: NotificationPriority): string {
+  if (priority === 'Urgent') {
+    return 'bg-rose-100 text-rose-700 border border-rose-200';
+  }
+  if (priority === 'Important') {
+    return 'bg-amber-100 text-amber-800 border border-amber-200';
+  }
+  return 'bg-blue-50 text-blue-700 border border-blue-200';
+}
+
 export const Topbar: React.FC<TopbarProps> = ({
   onToggleSidebar,
   searchPlaceholder = 'Search projects, clients, employees, tasks, milestones...',
   onSearch,
   onNavigate,
-  onSelectProject
+  onSelectProject,
+  onOpenNotification
 }) => {
   const {
     currentUser,
@@ -60,8 +72,10 @@ export const Topbar: React.FC<TopbarProps> = ({
     markAllNotificationsAsRead,
     deleteNotification
   } = useApp();
+  const isManager = currentUser?.role === 'PROJECT_MANAGER';
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [managerNotifTab, setManagerNotifTab] = useState<'all' | 'unread' | 'read'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
@@ -377,7 +391,232 @@ export const Topbar: React.FC<TopbarProps> = ({
             )}
           </button>
 
-          {notificationOpen && (
+          {notificationOpen && isManager && (() => {
+            const readCount = notifications.filter(n => n.isRead).length;
+            const visibleManagerNotifications =
+              managerNotifTab === 'unread'
+                ? notifications.filter(n => !n.isRead)
+                : managerNotifTab === 'read'
+                ? notifications.filter(n => n.isRead)
+                : notifications;
+
+            const handleCardClick = (n: AppNotification) => {
+              setNotificationOpen(false);
+              if (onOpenNotification) {
+                onOpenNotification(n);
+              } else {
+                if (!n.isRead) markNotificationAsRead(n.id);
+                if (n.projectId && onSelectProject) onSelectProject(n.projectId);
+              }
+            };
+
+            return (
+              <div className="absolute right-0 mt-2 w-[420px] max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-xl border border-slate-200 z-50 overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-xs text-slate-900">Notifications</span>
+                    {unreadNotificationCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-bold tabular-nums">
+                        {unreadNotificationCount} unread
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => markAllNotificationsAsRead()}
+                    disabled={unreadNotificationCount === 0}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 disabled:text-slate-300 disabled:cursor-not-allowed transition"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" />
+                    <span>Mark All Read</span>
+                  </button>
+                </div>
+
+                {/* All / Unread / Read tabs for Manager */}
+                <div className="px-4 pt-2 border-b border-slate-200 flex items-center gap-4 bg-slate-50/50">
+                  <button
+                    type="button"
+                    onClick={() => setManagerNotifTab('all')}
+                    className={`pb-2 text-[11px] font-semibold border-b-2 transition ${
+                      managerNotifTab === 'all'
+                        ? 'border-blue-600 text-blue-600'
+                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    All ({notifications.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManagerNotifTab('unread')}
+                    className={`pb-2 text-[11px] font-semibold border-b-2 transition ${
+                      managerNotifTab === 'unread'
+                        ? 'border-blue-600 text-blue-600'
+                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    Unread ({unreadNotificationCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManagerNotifTab('read')}
+                    className={`pb-2 text-[11px] font-semibold border-b-2 transition ${
+                      managerNotifTab === 'read'
+                        ? 'border-blue-600 text-blue-600'
+                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    Read ({readCount})
+                  </button>
+                </div>
+
+                {notificationError && (
+                  <div className="px-4 py-2.5 bg-rose-50 border-b border-rose-100 text-[11px] text-rose-700 font-medium">
+                    {notificationError}
+                  </div>
+                )}
+
+                <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+                  {isNotificationsLoading && notifications.length === 0 ? (
+                    <div className="py-10 px-4 text-center text-xs text-slate-400">
+                      Loading notifications...
+                    </div>
+                  ) : visibleManagerNotifications.length === 0 ? (
+                    <div className="py-10 px-4 text-center">
+                      <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-2.5">
+                        <Bell className="w-5 h-5" />
+                      </div>
+                      <p className="text-xs font-semibold text-slate-700">
+                        {managerNotifTab === 'unread'
+                          ? 'No unread notifications'
+                          : managerNotifTab === 'read'
+                          ? 'No read notifications yet'
+                          : 'No manager notifications yet'}
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {managerNotifTab === 'unread'
+                          ? 'You are caught up on all project alerts.'
+                          : 'Task, project, team, and approval alerts will appear here.'}
+                      </p>
+                    </div>
+                  ) : (
+                    visibleManagerNotifications.slice(0, 12).map(n => (
+                      <div
+                        key={n.id}
+                        onClick={() => handleCardClick(n)}
+                        className={`px-4 py-3 cursor-pointer transition border-l-2 ${
+                          !n.isRead
+                            ? 'border-l-blue-600 bg-blue-50/45 hover:bg-blue-50/80'
+                            : 'border-l-transparent bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {!n.isRead && (
+                                <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0" />
+                              )}
+                              <span
+                                className={`text-xs ${
+                                  !n.isRead
+                                    ? 'font-bold text-slate-900'
+                                    : 'font-medium text-slate-700'
+                                }`}
+                              >
+                                {n.title}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${getPriorityBadgeClass(
+                                  n.priority
+                                )}`}
+                              >
+                                {n.priority || 'Normal'}
+                              </span>
+                            </div>
+
+                            <p className="text-[11px] text-slate-600 leading-relaxed">{n.message}</p>
+
+                            {(n.employeeName || n.projectName || n.taskName || n.milestoneName) && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] text-slate-600">
+                                {n.employeeName && (
+                                  <span className="inline-flex items-center gap-1 bg-slate-100 px-1.5 py-0.5 rounded font-medium">
+                                    <User className="w-2.5 h-2.5 text-slate-500" />
+                                    {n.employeeName}
+                                  </span>
+                                )}
+                                {n.projectName && (
+                                  <span className="inline-flex items-center gap-1 bg-slate-100 px-1.5 py-0.5 rounded font-medium">
+                                    <FolderGit2 className="w-2.5 h-2.5 text-slate-500" />
+                                    {n.projectName}
+                                  </span>
+                                )}
+                                {n.milestoneName && (
+                                  <span className="inline-flex items-center gap-1 bg-slate-100 px-1.5 py-0.5 rounded font-medium">
+                                    <Flag className="w-2.5 h-2.5 text-slate-500" />
+                                    {n.milestoneName}
+                                  </span>
+                                )}
+                                {n.taskName && (
+                                  <span className="inline-flex items-center gap-1 bg-slate-100 px-1.5 py-0.5 rounded font-medium">
+                                    <CheckSquare className="w-2.5 h-2.5 text-slate-500" />
+                                    {n.taskName}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="text-[10px] text-slate-400">
+                              {formatNotificationTimestamp(n.createdAt)}
+                            </div>
+                          </div>
+
+                          <div
+                            className="flex items-center gap-1 shrink-0"
+                            onClick={e => e.stopPropagation()}
+                          >
+                            {!n.isRead && (
+                              <button
+                                type="button"
+                                onClick={() => markNotificationAsRead(n.id)}
+                                className="p-1 text-blue-600 hover:bg-blue-100 rounded transition"
+                                title="Mark as Read"
+                                aria-label="Mark as Read"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => deleteNotification(n.id)}
+                              className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition"
+                              title="Delete notification"
+                              aria-label="Delete notification"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50/70">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotificationOpen(false);
+                      if (onNavigate) onNavigate('notifications');
+                    }}
+                    className="w-full text-center text-xs font-semibold text-blue-600 hover:text-blue-700 py-1 transition"
+                  >
+                    View All Notifications
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {notificationOpen && !isManager && (
             <div className="absolute right-0 mt-2 w-96 max-w-[calc(100vw-2rem)] bg-white rounded-xl shadow-xl border border-slate-200 z-50 overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -539,17 +778,6 @@ export const Topbar: React.FC<TopbarProps> = ({
           <Settings className="w-4 h-4" />
         </button>
 
-        {/* Help button */}
-        <button
-          type="button"
-          aria-disabled="true"
-          title="Help & Support"
-          aria-label="Help & Support"
-          className="p-1.5 text-slate-600 rounded-full cursor-default"
-        >
-          <HelpCircle className="w-4 h-4" />
-        </button>
-
         <div className="h-5 w-px bg-slate-200 mx-0.5" />
 
         {/* Profile info & Dropdown */}
@@ -597,16 +825,6 @@ export const Topbar: React.FC<TopbarProps> = ({
               </div>
 
               <div className="py-1 border-b border-slate-100">
-                <button
-                  onClick={() => {
-                    if (onNavigate) onNavigate('profile');
-                    setProfileDropdownOpen(false);
-                  }}
-                  className="w-full text-left px-4 py-2 text-xs text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition"
-                >
-                  <User className="w-3.5 h-3.5 text-slate-400" />
-                  <span>View Full Profile</span>
-                </button>
                 <button
                   onClick={() => {
                     if (onNavigate) onNavigate('settings');
