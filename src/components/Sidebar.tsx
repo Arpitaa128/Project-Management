@@ -3,7 +3,6 @@ import { useApp } from '../context/AppContext';
 import {
   LayoutDashboard,
   FolderGit2,
-  Kanban,
   Layers,
   ListTodo,
   FileSearch,
@@ -24,10 +23,8 @@ import {
 interface SidebarProps {
   currentView: string;
   onNavigate: (view: string) => void;
-  isProjectsOpen?: boolean;
 }
 
-const PROJECT_VIEWS = new Set(['my_projects', 'project_detail', 'task_board']);
 const BACKLOG_VIEWS = new Set([
   'product_backlog',
   'work_item_details',
@@ -39,17 +36,18 @@ const SPRINT_VIEWS = new Set(['sprint_list', 'sprint_planning']);
 
 export const Sidebar: React.FC<SidebarProps> = ({ currentView, onNavigate }) => {
   const { logout } = useApp();
-  const [projectsExpanded, setProjectsExpanded] = useState(true);
   const [backlogExpanded, setBacklogExpanded] = useState(true);
   const [sprintExpanded, setSprintExpanded] = useState(true);
 
   useEffect(() => {
-    if (PROJECT_VIEWS.has(currentView)) setProjectsExpanded(true);
     if (BACKLOG_VIEWS.has(currentView)) setBacklogExpanded(true);
     if (SPRINT_VIEWS.has(currentView)) setSprintExpanded(true);
   }, [currentView]);
 
-  const isProjectsGroupActive = PROJECT_VIEWS.has(currentView);
+  const isProjectsActive =
+    currentView === 'my_projects' ||
+    currentView === 'project_detail' ||
+    currentView === 'task_board';
   const isBacklogGroupActive = BACKLOG_VIEWS.has(currentView);
   const isSprintGroupActive = SPRINT_VIEWS.has(currentView);
 
@@ -169,59 +167,19 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onNavigate }) => 
           <span className="truncate">Dashboard</span>
         </button>
 
-        {/* 2. Projects (Preserving Projects + Create Project + Task Board) */}
-        <div className="pt-0.5">
-          <button
-            type="button"
-            onClick={() => setProjectsExpanded(!projectsExpanded)}
-            aria-expanded={projectsExpanded}
-            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium transition whitespace-nowrap ${
-              isProjectsGroupActive
-                ? 'bg-blue-600/20 text-blue-300 hover:bg-blue-600/30'
-                : 'hover:bg-slate-800/70 text-slate-300 hover:text-white'
-            }`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <FolderGit2 className={`w-4 h-4 shrink-0 ${isProjectsGroupActive ? 'text-blue-400' : 'text-slate-400'}`} />
-              <span className="truncate">Projects</span>
-            </div>
-            <ChevronDown
-              className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
-                projectsExpanded ? 'rotate-180' : ''
-              }`}
-            />
-          </button>
-
-          {projectsExpanded && (
-            <div className="mt-0.5 pl-4 pr-1 space-y-0.5 border-l border-slate-800/80 ml-4">
-              <button
-                type="button"
-                onClick={() => onNavigate('my_projects')}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
-                  currentView === 'my_projects' || currentView === 'project_detail'
-                    ? 'bg-blue-600 text-white font-semibold'
-                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
-                }`}
-              >
-                <FolderGit2 className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Projects</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('task_board')}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
-                  currentView === 'task_board'
-                    ? 'bg-blue-600 text-white font-semibold'
-                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
-                }`}
-              >
-                <Kanban className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Task Board</span>
-              </button>
-            </div>
-          )}
-        </div>
+        {/* 2. Projects */}
+        <button
+          type="button"
+          onClick={() => onNavigate('my_projects')}
+          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[13px] font-medium transition whitespace-nowrap ${
+            isProjectsActive
+              ? 'bg-blue-600 text-white shadow-sm'
+              : 'hover:bg-slate-800/70 text-slate-300 hover:text-white'
+          }`}
+        >
+          <FolderGit2 className="w-4 h-4 shrink-0" />
+          <span className="truncate">Projects</span>
+        </button>
 
         {/* 3. Backlog & Work Items */}
         <div className="pt-0.5">
@@ -248,6 +206,32 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onNavigate }) => 
 
           {backlogExpanded && (
             <div className="mt-0.5 pl-4 pr-1 space-y-0.5 border-l border-slate-800/80 ml-4">
+              <button
+                type="button"
+                onClick={() => onNavigate('product_backlog')}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  currentView === 'product_backlog'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
+                }`}
+              >
+                <ListTodo className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Product Backlog</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('work_item_details')}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  currentView === 'work_item_details'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
+                }`}
+              >
+                <FileSearch className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Work Item Details</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => onNavigate('create_story')}
@@ -285,32 +269,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onNavigate }) => 
               >
                 <Bug className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">Create Bug</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('product_backlog')}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
-                  currentView === 'product_backlog'
-                    ? 'bg-blue-600 text-white font-semibold'
-                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
-                }`}
-              >
-                <ListTodo className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Product Backlog</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('work_item_details')}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
-                  currentView === 'work_item_details'
-                    ? 'bg-blue-600 text-white font-semibold'
-                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
-                }`}
-              >
-                <FileSearch className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Work Item Details</span>
               </button>
             </div>
           )}
