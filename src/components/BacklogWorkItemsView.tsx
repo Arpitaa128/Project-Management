@@ -3,12 +3,11 @@ import { useApp } from '../context/AppContext';
 import { PriorityLevel, Project, Task, TaskStatus, TaskType } from '../types';
 import { canUserAccessProject, canUserManageProject } from '../utils/projectAccess';
 import { UserAvatar } from './UserAvatar';
-import { TaskDetailView } from './TaskDetailView';
+import { WorkItemDetailsView } from './WorkItemDetailsView';
 import {
   AlertTriangle,
   AlignCenter,
   AlignLeft,
-  ArrowLeft,
   Bold,
   BookOpen,
   Bug,
@@ -29,7 +28,6 @@ import {
   Paperclip,
   Plus,
   Redo2,
-  RefreshCw,
   Search,
   Strikethrough,
   Table2,
@@ -121,13 +119,11 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
     currentUser,
     users,
     projects,
-    sprints,
     selectedProjectId,
     setSelectedProjectId,
     selectedWorkItemKey,
     setSelectedWorkItemKey,
     addTask,
-    updateTask,
     updateTaskStatus
   } = useApp();
 
@@ -149,7 +145,6 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
   const [typeFilter, setTypeFilter] = useState<'All' | 'Story' | 'Task' | 'Bug'>('All');
   const [statusFilter, setStatusFilter] = useState<string>('All');
   const [priorityFilter, setPriorityFilter] = useState<string>('All');
-  const [sprintFilter, setSprintFilter] = useState<string>('All');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -167,30 +162,6 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
     return items;
   }, [accessibleProjects, currentUser, isEmployee]);
 
-  // Available sprint names for filter/assignment
-  const sprintNamesByProject = useMemo(() => {
-    const map = new Map<string, string[]>();
-    for (const proj of accessibleProjects) {
-      const set = new Set<string>();
-      sprints
-        .filter((s) => s.projectId === proj.id)
-        .forEach((s) => {
-          if (s.name.trim()) set.add(s.name.trim());
-        });
-      proj.tasks.forEach((t) => {
-        if (t.sprint && t.sprint.trim()) set.add(t.sprint.trim());
-      });
-      map.set(proj.id, Array.from(set));
-    }
-    return map;
-  }, [accessibleProjects, sprints]);
-
-  const allSprintNames = useMemo(() => {
-    const set = new Set<string>();
-    sprintNamesByProject.forEach((names) => names.forEach((n) => set.add(n)));
-    return Array.from(set);
-  }, [sprintNamesByProject]);
-
   const filteredBacklogItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return allWorkItems.filter(({ project, task, itemType }) => {
@@ -198,11 +169,6 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
       if (typeFilter !== 'All' && itemType !== typeFilter) return false;
       if (statusFilter !== 'All' && task.status !== statusFilter) return false;
       if (priorityFilter !== 'All' && task.priority !== priorityFilter) return false;
-      const tSprint = (task.sprint || '').trim();
-      if (sprintFilter === 'BACKLOG_ONLY' && tSprint !== '') return false;
-      if (sprintFilter !== 'All' && sprintFilter !== 'BACKLOG_ONLY' && tSprint !== sprintFilter) {
-        return false;
-      }
       if (
         q &&
         !task.id.toLowerCase().includes(q) &&
@@ -214,7 +180,7 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
       }
       return true;
     });
-  }, [allWorkItems, projectFilter, typeFilter, statusFilter, priorityFilter, sprintFilter, searchTerm]);
+  }, [allWorkItems, projectFilter, typeFilter, statusFilter, priorityFilter, searchTerm]);
 
   const backlogStats = useMemo(() => {
     const scoped =
@@ -226,7 +192,7 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
       stories: scoped.filter((i) => i.itemType === 'Story').length,
       tasks: scoped.filter((i) => i.itemType === 'Task').length,
       bugs: scoped.filter((i) => i.itemType === 'Bug').length,
-      unassigned: scoped.filter((i) => !(i.task.sprint || '').trim()).length
+      completed: scoped.filter((i) => i.task.status === 'Completed').length
     };
   }, [allWorkItems, projectFilter]);
 
@@ -234,24 +200,6 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
     setSelectedWorkItemKey({ projectId, taskId });
     setSelectedProjectId(projectId);
     onNavigate('work_item_details');
-  };
-
-  const handleInlineSprintAssign = async (project: Project, task: Task, nextSprint: string) => {
-    setActionError(null);
-    try {
-      await updateTask(project.id, task.id, {
-        sprint: nextSprint,
-        isJiraIssue: true,
-        issueType: getWorkItemType(task)
-      });
-      setActionNotice(
-        nextSprint
-          ? `Moved ${task.id} to ${nextSprint}.`
-          : `Moved ${task.id} back to Product Backlog.`
-      );
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to update sprint.');
-    }
   };
 
   const handleInlineStatusUpdate = async (project: Project, task: Task, nextStatus: TaskStatus) => {
@@ -289,7 +237,6 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
   const [formStoryPoints, setFormStoryPoints] = useState<string>('8');
   const [formTaskCategory, setFormTaskCategory] = useState<TaskType>('Development');
   const [formEstimatedHours, setFormEstimatedHours] = useState<string>('8');
-  const [formSprint, setFormSprint] = useState<string>('');
   const [formAssigneeId, setFormAssigneeId] = useState<string>('');
   const [formStartDate, setFormStartDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [formDueDate, setFormDueDate] = useState<string>('');
@@ -486,7 +433,6 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
         acceptanceCriteria: criteriaLines.length > 0 ? criteriaLines : undefined,
         isJiraIssue: true,
         issueType: createType,
-        sprint: formSprint.trim() || undefined,
         storyPoints: createType === 'Story' ? Number(formStoryPoints) || 8 : undefined,
         severity: createType === 'Bug' ? formSeverity : undefined,
         reporterName: currentUser?.name || 'System'
@@ -523,6 +469,23 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
   // =========================================================================
   // Work Item Details resolution
   // =========================================================================
+  useEffect(() => {
+    if (
+      mode === 'work_item_details' &&
+      selectedProjectId &&
+      selectedWorkItemKey &&
+      selectedWorkItemKey.projectId !== selectedProjectId
+    ) {
+      const matchInProject = allWorkItems.find((i) => i.project.id === selectedProjectId);
+      if (matchInProject) {
+        setSelectedWorkItemKey({
+          projectId: matchInProject.project.id,
+          taskId: matchInProject.task.id
+        });
+      }
+    }
+  }, [mode, selectedProjectId, selectedWorkItemKey, allWorkItems, setSelectedWorkItemKey]);
+
   const activeDetailItem = useMemo(() => {
     if (selectedWorkItemKey) {
       const found = allWorkItems.find(
@@ -530,67 +493,27 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
       );
       if (found) return found;
     }
+    if (selectedProjectId) {
+      const inSelectedProject = allWorkItems.find((i) => i.project.id === selectedProjectId);
+      if (inSelectedProject) return inSelectedProject;
+    }
     return allWorkItems[0] || null;
-  }, [allWorkItems, selectedWorkItemKey]);
+  }, [allWorkItems, selectedWorkItemKey, selectedProjectId]);
 
   // =========================================================================
   // Render: Work Item Details
   // =========================================================================
   if (mode === 'work_item_details') {
-    return (
-      <div className="px-5 py-4 max-w-[1600px] mx-auto space-y-4">
-        <div className="bg-white rounded-xl border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => onNavigate('product_backlog')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition whitespace-nowrap"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Product Backlog</span>
-            </button>
-
-            <div className="flex items-center gap-2 text-xs text-slate-500">
-              <FileSearch className="w-4 h-4 text-blue-600 shrink-0" />
-              <span className="font-semibold text-slate-900">Work Item Details</span>
-            </div>
-          </div>
-
-          {allWorkItems.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="text-xs font-medium text-slate-500" htmlFor="work-item-selector">
-                Select Work Item:
-              </label>
-              <select
-                id="work-item-selector"
-                value={activeDetailItem ? `${activeDetailItem.project.id}::${activeDetailItem.task.id}` : ''}
-                onChange={(e) => {
-                  const [pId, tId] = e.target.value.split('::');
-                  if (pId && tId) {
-                    setSelectedWorkItemKey({ projectId: pId, taskId: tId });
-                    setSelectedProjectId(pId);
-                  }
-                }}
-                className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 max-w-xs focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-              >
-                {allWorkItems.map(({ project, task, itemType }) => (
-                  <option key={`${project.id}::${task.id}`} value={`${project.id}::${task.id}`}>
-                    [{itemType}] {task.id} — {task.name} ({project.name})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-        </div>
-
-        {!activeDetailItem ? (
+    if (!activeDetailItem) {
+      return (
+        <div className="px-5 py-6 max-w-[1520px] mx-auto">
           <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-3">
             <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
               <FileSearch className="w-6 h-6" />
             </div>
             <h2 className="text-base font-bold text-slate-900">No Work Items Available</h2>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Create a user story, task, or bug in one of your projects to view its detailed specification, subtasks, and sprint tracking.
+              Create a user story, task, or bug in one of your projects to view its detailed specification, workflow, and comments.
             </p>
             {!isEmployee && (
               <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
@@ -611,65 +534,20 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
               </div>
             )}
           </div>
-        ) : (
-          <div className="space-y-3">
-            <div className="bg-white rounded-xl border border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3 text-xs">
-                <TypeBadge type={activeDetailItem.itemType} />
-                <span className="font-mono font-semibold text-slate-700">{activeDetailItem.task.id}</span>
-                <span className="text-slate-300">/</span>
-                <span className="text-slate-600">
-                  Project: <strong className="text-slate-900">{activeDetailItem.project.name}</strong>
-                </span>
-                {activeDetailItem.task.storyPoints !== undefined && (
-                  <>
-                    <span className="text-slate-300">/</span>
-                    <span className="text-slate-600 tabular-nums">
-                      Story Points: <strong className="text-slate-900">{activeDetailItem.task.storyPoints}</strong>
-                    </span>
-                  </>
-                )}
-                {activeDetailItem.task.severity && (
-                  <>
-                    <span className="text-slate-300">/</span>
-                    <span className="text-slate-600">
-                      Severity: <strong className="text-rose-700">{activeDetailItem.task.severity}</strong>
-                    </span>
-                  </>
-                )}
-              </div>
+        </div>
+      );
+    }
 
-              {canUserManageProject(activeDetailItem.project, currentUser) && (
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="text-slate-500 font-medium">Sprint:</span>
-                  <select
-                    value={activeDetailItem.task.sprint || ''}
-                    onChange={(e) =>
-                      handleInlineSprintAssign(activeDetailItem.project, activeDetailItem.task, e.target.value)
-                    }
-                    className="px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-600"
-                  >
-                    <option value="">Backlog (Unassigned)</option>
-                    {(sprintNamesByProject.get(activeDetailItem.project.id) || []).map((sp) => (
-                      <option key={sp} value={sp}>
-                        {sp}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
-
-            <TaskDetailView
-              key={`${activeDetailItem.project.id}:${activeDetailItem.task.id}`}
-              project={activeDetailItem.project}
-              task={activeDetailItem.task}
-              onBackToTasks={() => onNavigate('product_backlog')}
-              onOpenProjectDetails={(projId) => onSelectProject(projId, 'Overview')}
-            />
-          </div>
-        )}
-      </div>
+    return (
+      <WorkItemDetailsView
+        key={`${activeDetailItem.project.id}:${activeDetailItem.task.id}`}
+        project={activeDetailItem.project}
+        task={activeDetailItem.task}
+        allWorkItems={allWorkItems}
+        onSelectWorkItem={handleOpenDetails}
+        onNavigate={onNavigate}
+        onSelectProject={onSelectProject}
+      />
     );
   }
 
@@ -687,19 +565,14 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
       createType === 'Story'
         ? "Add a new user story to capture a user's need, value and acceptance criteria."
         : createType === 'Bug'
-        ? 'Log a defect with severity, steps to reproduce, and assign it to a sprint or team member.'
-        : 'Create a work task with technical details, estimates, and sprint assignment.';
+        ? 'Log a defect with severity, steps to reproduce, and assign it to a team member.'
+        : 'Create a work task with technical details, estimates, and team assignment.';
     const ctaLabel =
       createType === 'Story'
         ? 'Create User Story'
         : createType === 'Bug'
         ? 'Create Bug'
         : 'Create Task';
-
-    const projectSprintOptions = sprints.filter((s) => s.projectId === formProjectId);
-    const adHocSprints = (sprintNamesByProject.get(formProjectId) || []).filter(
-      (name) => !projectSprintOptions.some((s) => s.name.trim().toLowerCase() === name.trim().toLowerCase())
-    );
 
     return (
       <div className="px-6 py-4 max-w-[1440px] mx-auto space-y-4">
@@ -1212,7 +1085,6 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
                       onChange={(e) => {
                         setFormProjectId(e.target.value);
                         setFormMilestoneId('');
-                        setFormSprint('');
                         setFormAssigneeId('');
                       }}
                       className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
@@ -1220,34 +1092,6 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
                       {manageableProjects.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Iteration / Sprint */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-900 mb-1">
-                    Iteration / Sprint
-                  </label>
-                  <div className="relative">
-                    <RefreshCw className="w-4 h-4 text-slate-500 absolute left-3 top-2.5 pointer-events-none" />
-                    <select
-                      value={formSprint}
-                      onChange={(e) => setFormSprint(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                    >
-                      <option value="">Product Backlog (Unassigned)</option>
-                      {projectSprintOptions.map((sp) => (
-                        <option key={sp.id} value={sp.name}>
-                          {sp.name}
-                          {sp.startDate && sp.endDate ? ` (${sp.startDate} – ${sp.endDate})` : ''}
-                        </option>
-                      ))}
-                      {adHocSprints.map((sp) => (
-                        <option key={sp} value={sp}>
-                          {sp}
                         </option>
                       ))}
                     </select>
@@ -1530,8 +1374,8 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
           <div className="text-xl font-bold text-rose-700 tabular-nums mt-0.5">{backlogStats.bugs}</div>
         </div>
         <div className="bg-white rounded-xl border border-slate-200 px-4 py-3">
-          <div className="text-xs font-medium text-slate-500">Unassigned to Sprint</div>
-          <div className="text-xl font-bold text-amber-700 tabular-nums mt-0.5">{backlogStats.unassigned}</div>
+          <div className="text-xs font-medium text-slate-500">Completed</div>
+          <div className="text-xl font-bold text-emerald-700 tabular-nums mt-0.5">{backlogStats.completed}</div>
         </div>
       </div>
 
@@ -1613,20 +1457,6 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
           <option value="Medium">Medium</option>
           <option value="Low">Low</option>
         </select>
-
-        <select
-          value={sprintFilter}
-          onChange={(e) => setSprintFilter(e.target.value)}
-          className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 focus:outline-none focus:border-blue-600"
-        >
-          <option value="All">All Sprints & Backlog</option>
-          <option value="BACKLOG_ONLY">Backlog Only (Unassigned)</option>
-          {allSprintNames.map((sp) => (
-            <option key={sp} value={sp}>
-              {sp}
-            </option>
-          ))}
-        </select>
       </div>
 
       {/* Backlog Table */}
@@ -1650,7 +1480,6 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
                   <th className="py-2.5 px-3 whitespace-nowrap">Project</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">Priority</th>
                   <th className="py-2.5 px-3 text-right whitespace-nowrap">Pts / Est</th>
-                  <th className="py-2.5 px-3 whitespace-nowrap">Sprint</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">Assignee</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
                   <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Actions</th>
@@ -1660,7 +1489,6 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
                 {filteredBacklogItems.map(({ project, task, itemType }) => {
                   const canManageProj = canUserManageProject(project, currentUser);
                   const statusMeta = STATUS_BADGE[task.status] || STATUS_BADGE.Planned;
-                  const projectSprints = sprintNamesByProject.get(project.id) || [];
 
                   return (
                     <tr
@@ -1708,24 +1536,6 @@ export const BacklogWorkItemsView: React.FC<BacklogWorkItemsViewProps> = ({
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600 whitespace-nowrap">
                         {task.storyPoints !== undefined ? `${task.storyPoints} pts` : `${task.estimatedHours || 0}h`}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        {canManageProj ? (
-                          <select
-                            value={task.sprint || ''}
-                            onChange={(e) => handleInlineSprintAssign(project, task, e.target.value)}
-                            className="px-2 py-1 bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-700 focus:outline-none focus:border-blue-600 max-w-[140px]"
-                          >
-                            <option value="">Backlog</option>
-                            {projectSprints.map((sp) => (
-                              <option key={sp} value={sp}>
-                                {sp}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="text-[11px] text-slate-600">{task.sprint || 'Backlog'}</span>
-                        )}
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">

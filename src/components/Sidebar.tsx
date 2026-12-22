@@ -26,11 +26,11 @@ interface SidebarProps {
 }
 
 const BACKLOG_VIEWS = new Set([
-  'product_backlog',
-  'work_item_details',
   'create_story',
   'create_task',
-  'create_bug'
+  'create_bug',
+  'product_backlog',
+  'work_item_details'
 ]);
 const SPRINT_VIEWS = new Set(['sprint_list', 'sprint_planning']);
 
@@ -208,32 +208,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onNavigate }) => 
             <div className="mt-0.5 pl-4 pr-1 space-y-0.5 border-l border-slate-800/80 ml-4">
               <button
                 type="button"
-                onClick={() => onNavigate('product_backlog')}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
-                  currentView === 'product_backlog'
-                    ? 'bg-blue-600 text-white font-semibold'
-                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
-                }`}
-              >
-                <ListTodo className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Product Backlog</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('work_item_details')}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
-                  currentView === 'work_item_details'
-                    ? 'bg-blue-600 text-white font-semibold'
-                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
-                }`}
-              >
-                <FileSearch className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Work Item Details</span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => onNavigate('create_story')}
                 className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
                   currentView === 'create_story'
@@ -269,6 +243,32 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onNavigate }) => 
               >
                 <Bug className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">Create Bug</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('product_backlog')}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  currentView === 'product_backlog'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
+                }`}
+              >
+                <ListTodo className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Product Backlog</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('work_item_details')}
+                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  currentView === 'work_item_details'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'hover:bg-slate-800/60 text-slate-300 hover:text-white'
+                }`}
+              >
+                <FileSearch className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Work Item Details</span>
               </button>
             </div>
           )}

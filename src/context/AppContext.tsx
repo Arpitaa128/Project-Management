@@ -9,8 +9,7 @@ import {
   Milestone,
   TeamMemberAssignment,
   AppNotification,
-  NotificationPriority,
-  Sprint
+  NotificationPriority
 } from '../types';
 import {
   initialUsers,
@@ -133,7 +132,14 @@ interface AppContextType {
   updateTask: (projectId: string, taskId: string, updates: Partial<Task>) => Promise<void>;
   addTask: (projectId: string, task: Omit<Task, 'id'>) => Promise<Task | void>;
   deleteTask: (projectId: string, taskId: string) => Promise<void>;
-  addTaskComment: (projectId: string, taskId: string, text: string) => void;
+  addTaskComment: (
+    projectId: string,
+    taskId: string,
+    text: string,
+    attachments?: NonNullable<Task['comments']>[number]['attachments']
+  ) => void;
+  editTaskComment: (projectId: string, taskId: string, commentId: string, newText: string) => void;
+  deleteTaskComment: (projectId: string, taskId: string, commentId: string) => void;
   reportTaskIssue: (projectId: string, taskId: string, summary: string, severity?: string) => Promise<void>;
 
   requestManagerApproval: (data: {
@@ -142,12 +148,6 @@ interface AppContextType {
     projectId?: string;
     priority?: NotificationPriority;
   }) => Promise<void>;
-
-  // Sprint Management
-  sprints: Sprint[];
-  createSprint: (sprint: Omit<Sprint, 'id' | 'createdAt'>) => Sprint;
-  updateSprint: (sprintId: string, updates: Partial<Sprint>) => void;
-  deleteSprint: (sprintId: string) => void;
 
   // Navigation / Filter helpers
   selectedProjectId: string | null;
@@ -176,8 +176,7 @@ const STORAGE_KEYS = {
   LEGACY_AUTH: 'quikchex_auth_user_v2',
   SESSION: 'quikchex_auth_session_v3',
   SESSION_ACTIVITY: 'quikchex_session_activity_v1',
-  JIRA_META: 'quikchex_jira_issue_meta_v1',
-  SPRINTS: 'quikchex_sprints_v1'
+  JIRA_META: 'quikchex_jira_issue_meta_v1'
 };
 
 const AUTH_SYNC_CHANNEL = 'quikchex_auth_sync_v1';
@@ -202,13 +201,14 @@ interface StoredSessionActivity {
 }
 
 interface StoredJiraIssueMeta {
-  isJiraIssue: true;
-  issueType: 'Task' | 'Bug' | 'Story';
+  isJiraIssue?: boolean;
+  issueType?: 'Task' | 'Bug' | 'Story';
   priority?: Task['priority'];
   sprint?: string;
   storyPoints?: number;
   severity?: Task['severity'];
   acceptanceCriteria?: string[];
+  acceptanceCriteriaChecks?: boolean[];
   estimatedHours?: number;
   type?: Task['type'];
   description?: string;
@@ -218,6 +218,11 @@ interface StoredJiraIssueMeta {
   sourceTaskId?: string;
   subtasks?: Task['subtasks'];
   comments?: Task['comments'];
+  workItemLinks?: Task['workItemLinks'];
+  testCases?: Task['testCases'];
+  attachments?: Task['attachments'];
+  history?: Task['history'];
+  referenceImageUrl?: string;
 }
 
 function readJiraMetaMap(): Record<string, StoredJiraIssueMeta> {
@@ -250,13 +255,14 @@ function hydrateProjectJiraMeta(project: Project): Project {
     changed = true;
     return {
       ...t,
-      isJiraIssue: true,
+      isJiraIssue: meta.isJiraIssue !== undefined ? meta.isJiraIssue : t.isJiraIssue,
       issueType: meta.issueType || t.issueType || 'Task',
       priority: meta.priority || t.priority,
       sprint: meta.sprint !== undefined ? meta.sprint : t.sprint,
       storyPoints: meta.storyPoints !== undefined ? meta.storyPoints : t.storyPoints,
       severity: meta.severity || t.severity,
       acceptanceCriteria: meta.acceptanceCriteria || t.acceptanceCriteria,
+      acceptanceCriteriaChecks: meta.acceptanceCriteriaChecks || t.acceptanceCriteriaChecks,
       estimatedHours: meta.estimatedHours !== undefined ? meta.estimatedHours : t.estimatedHours,
       type: meta.type || t.type,
       description: meta.description !== undefined ? meta.description : t.description,
@@ -265,7 +271,12 @@ function hydrateProjectJiraMeta(project: Project): Project {
       updatedAt: meta.updatedAt || t.updatedAt,
       sourceTaskId: meta.sourceTaskId || t.sourceTaskId,
       subtasks: meta.subtasks || t.subtasks,
-      comments: meta.comments || t.comments
+      comments: meta.comments || t.comments,
+      workItemLinks: meta.workItemLinks || t.workItemLinks,
+      testCases: meta.testCases || t.testCases,
+      attachments: meta.attachments || t.attachments,
+      history: meta.history || t.history,
+      referenceImageUrl: meta.referenceImageUrl !== undefined ? meta.referenceImageUrl : t.referenceImageUrl
     };
   });
   return changed ? { ...project, tasks } : project;
@@ -541,10 +552,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
     return missingProjectSeeds.length > 0 ? [...hydrated, ...missingProjectSeeds] : hydrated;
   });
-
-  const [sprints, setSprints] = useState<Sprint[]>(() =>
-    safeReadStorage<Sprint[]>(STORAGE_KEYS.SPRINTS, [])
-  );
 
   // Session timeout & cross-tab synchronization state
   const [sessionExpiredMessage, setSessionExpiredMessage] = useState<string | null>(() => {
@@ -1078,14 +1085,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (API_BASE_URL) return;
     localStorage.setItem(STORAGE_KEYS.ACTIVITIES, JSON.stringify(activities));
   }, [activities]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.SPRINTS, JSON.stringify(sprints));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [sprints]);
 
   // Cross-tab real-time state synchronization for dashboard metrics (standalone mode only)
   useEffect(() => {
@@ -2318,21 +2317,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const metaMap = readJiraMetaMap();
       const metaKey = `${projectId}:${taskId}`;
-      if (metaMap[metaKey] || updates.issueType || updates.sprint !== undefined || updates.storyPoints !== undefined) {
+      const existingMeta = metaMap[metaKey];
+      const hasExtendedMeta =
+        Boolean(existingMeta) ||
+        updates.issueType !== undefined ||
+        updates.sprint !== undefined ||
+        updates.storyPoints !== undefined ||
+        updates.priority !== undefined ||
+        updates.severity !== undefined ||
+        updates.acceptanceCriteria !== undefined ||
+        updates.acceptanceCriteriaChecks !== undefined ||
+        updates.estimatedHours !== undefined ||
+        updates.type !== undefined ||
+        updates.description !== undefined ||
+        updates.labels !== undefined ||
+        updates.subtasks !== undefined ||
+        updates.comments !== undefined ||
+        updates.workItemLinks !== undefined ||
+        updates.testCases !== undefined ||
+        updates.attachments !== undefined ||
+        updates.history !== undefined ||
+        updates.referenceImageUrl !== undefined;
+
+      if (hasExtendedMeta) {
         metaMap[metaKey] = {
-          ...(metaMap[metaKey] || { isJiraIssue: true, issueType: updates.issueType || 'Task' }),
+          ...(existingMeta || {}),
+          ...(updates.isJiraIssue !== undefined ? { isJiraIssue: updates.isJiraIssue } : {}),
           ...(updates.issueType ? { issueType: updates.issueType } : {}),
           ...(updates.priority ? { priority: updates.priority } : {}),
           ...(updates.sprint !== undefined ? { sprint: updates.sprint } : {}),
           ...(updates.storyPoints !== undefined ? { storyPoints: updates.storyPoints } : {}),
           ...(updates.severity ? { severity: updates.severity } : {}),
           ...(updates.acceptanceCriteria ? { acceptanceCriteria: updates.acceptanceCriteria } : {}),
+          ...(updates.acceptanceCriteriaChecks ? { acceptanceCriteriaChecks: updates.acceptanceCriteriaChecks } : {}),
           ...(updates.estimatedHours !== undefined ? { estimatedHours: updates.estimatedHours } : {}),
           ...(updates.type ? { type: updates.type } : {}),
           ...(updates.description !== undefined ? { description: updates.description } : {}),
           ...(updates.labels ? { labels: updates.labels } : {}),
           ...(updates.subtasks ? { subtasks: updates.subtasks } : {}),
           ...(updates.comments ? { comments: updates.comments } : {}),
+          ...(updates.workItemLinks ? { workItemLinks: updates.workItemLinks } : {}),
+          ...(updates.testCases ? { testCases: updates.testCases } : {}),
+          ...(updates.attachments ? { attachments: updates.attachments } : {}),
+          ...(updates.history ? { history: updates.history } : {}),
+          ...(updates.referenceImageUrl !== undefined ? { referenceImageUrl: updates.referenceImageUrl } : {}),
           updatedAt: new Date().toISOString()
         };
         writeJiraMetaMap(metaMap);
@@ -2472,23 +2500,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           addedCandidates.find(t => t.name.trim() === taskData.name.trim()) ||
           addedCandidates[addedCandidates.length - 1];
 
-        if (createdTask && (taskData.isJiraIssue || taskData.issueType || taskData.sprint || taskData.storyPoints !== undefined)) {
+        if (
+          createdTask &&
+          (taskData.isJiraIssue ||
+            taskData.issueType ||
+            taskData.sprint ||
+            taskData.storyPoints !== undefined ||
+            taskData.workItemLinks?.length ||
+            taskData.testCases?.length ||
+            taskData.attachments?.length ||
+            taskData.history?.length)
+        ) {
           const metaMap = readJiraMetaMap();
           metaMap[`${projectId}:${createdTask.id}`] = {
-            isJiraIssue: true,
+            isJiraIssue: taskData.isJiraIssue ?? true,
             issueType: taskData.issueType || 'Task',
             priority: taskData.priority,
             sprint: taskData.sprint,
             storyPoints: taskData.storyPoints,
             severity: taskData.severity,
             acceptanceCriteria: taskData.acceptanceCriteria,
+            acceptanceCriteriaChecks: taskData.acceptanceCriteriaChecks,
             estimatedHours: taskData.estimatedHours,
             type: taskData.type,
             description: taskData.description,
             reporterName: taskData.reporterName,
             labels: taskData.labels,
             updatedAt: new Date().toISOString(),
-            sourceTaskId: taskData.sourceTaskId
+            sourceTaskId: taskData.sourceTaskId,
+            subtasks: taskData.subtasks,
+            workItemLinks: taskData.workItemLinks,
+            testCases: taskData.testCases,
+            attachments: taskData.attachments,
+            history: taskData.history,
+            referenceImageUrl: taskData.referenceImageUrl
           };
           writeJiraMetaMap(metaMap);
         }
@@ -2579,7 +2624,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const addTaskComment = (projectId: string, taskId: string, text: string) => {
+  const addTaskComment = (
+    projectId: string,
+    taskId: string,
+    text: string,
+    attachments?: NonNullable<Task['comments']>[number]['attachments']
+  ) => {
     if (!currentUser || !text.trim()) return;
     if (currentUser.role === 'EMPLOYEE') {
       const targetTask = projects.find(p => p.id === projectId)?.tasks.find(t => t.id === taskId);
@@ -2588,16 +2638,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const cleanText = text.trim();
     const stamp = createActivityStamp();
-    const newComment = {
+    const newComment: NonNullable<Task['comments']>[number] = {
       id: `c_${Date.now()}`,
       userId: currentUser.id,
       userName: currentUser.name,
       userRole: currentUser.title,
       userAvatar: currentUser.avatar,
       text: cleanText,
-      timestamp: stamp.timestamp,
-      likes: 0
+      timestamp: stamp.createdAt,
+      likes: 0,
+      ...(attachments && attachments.length > 0 ? { attachments } : {})
     };
+
+    const existingTask = projects.find(p => p.id === projectId)?.tasks.find(t => t.id === taskId);
+    const nextComments = [...(existingTask?.comments || []), newComment];
 
     setProjects(prev => prev.map(p => {
       if (p.id !== projectId) return p;
@@ -2612,6 +2666,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         })
       };
     }));
+
+    if (API_BASE_URL) {
+      const metaMap = readJiraMetaMap();
+      const metaKey = `${projectId}:${taskId}`;
+      metaMap[metaKey] = {
+        ...(metaMap[metaKey] || {}),
+        comments: nextComments,
+        updatedAt: new Date().toISOString()
+      };
+      writeJiraMetaMap(metaMap);
+    }
 
     appendActivity(
       projectId,
@@ -2628,6 +2693,85 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ comment: cleanText })
       }).catch(() => {});
     }
+  };
+
+  const editTaskComment = (projectId: string, taskId: string, commentId: string, newText: string) => {
+    if (!currentUser || !newText.trim()) return;
+    const targetTask = projects.find(p => p.id === projectId)?.tasks.find(t => t.id === taskId);
+    const targetComment = targetTask?.comments?.find(c => c.id === commentId);
+    if (!targetComment) return;
+    const canModify =
+      currentUser.role === 'ADMIN' ||
+      currentUser.role === 'PROJECT_MANAGER' ||
+      targetComment.userId === currentUser.id;
+    if (!canModify) return;
+
+    const clean = newText.trim();
+    const nextComments = (targetTask?.comments || []).map(c =>
+      c.id === commentId ? { ...c, text: clean, updatedAt: new Date().toISOString() } : c
+    );
+
+    setProjects(prev =>
+      prev.map(p =>
+        p.id !== projectId
+          ? p
+          : {
+              ...p,
+              tasks: p.tasks.map(t => (t.id === taskId ? { ...t, comments: nextComments } : t))
+            }
+      )
+    );
+
+    if (API_BASE_URL) {
+      const metaMap = readJiraMetaMap();
+      const metaKey = `${projectId}:${taskId}`;
+      metaMap[metaKey] = {
+        ...(metaMap[metaKey] || {}),
+        comments: nextComments,
+        updatedAt: new Date().toISOString()
+      };
+      writeJiraMetaMap(metaMap);
+    }
+
+    appendActivity(projectId, 'Comment', `edited a comment on ${taskId}`, taskId);
+  };
+
+  const deleteTaskComment = (projectId: string, taskId: string, commentId: string) => {
+    if (!currentUser) return;
+    const targetTask = projects.find(p => p.id === projectId)?.tasks.find(t => t.id === taskId);
+    const targetComment = targetTask?.comments?.find(c => c.id === commentId);
+    if (!targetComment) return;
+    const canModify =
+      currentUser.role === 'ADMIN' ||
+      currentUser.role === 'PROJECT_MANAGER' ||
+      targetComment.userId === currentUser.id;
+    if (!canModify) return;
+
+    const nextComments = (targetTask?.comments || []).filter(c => c.id !== commentId);
+
+    setProjects(prev =>
+      prev.map(p =>
+        p.id !== projectId
+          ? p
+          : {
+              ...p,
+              tasks: p.tasks.map(t => (t.id === taskId ? { ...t, comments: nextComments } : t))
+            }
+      )
+    );
+
+    if (API_BASE_URL) {
+      const metaMap = readJiraMetaMap();
+      const metaKey = `${projectId}:${taskId}`;
+      metaMap[metaKey] = {
+        ...(metaMap[metaKey] || {}),
+        comments: nextComments,
+        updatedAt: new Date().toISOString()
+      };
+      writeJiraMetaMap(metaMap);
+    }
+
+    appendActivity(projectId, 'Comment', `deleted a comment on ${taskId}`, taskId);
   };
 
   const reportTaskIssue = async (
@@ -2685,54 +2829,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Sprint Management operations
-  const createSprint = (sprintData: Omit<Sprint, 'id' | 'createdAt'>): Sprint => {
-    const newSprint: Sprint = {
-      ...sprintData,
-      id: `spr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      createdAt: new Date().toISOString()
-    };
-    setSprints(prev => [newSprint, ...prev]);
-    appendActivity(
-      sprintData.projectId,
-      'Milestone',
-      `created sprint "${sprintData.name}" (${sprintData.startDate || 'TBD'} - ${sprintData.endDate || 'TBD'})`,
-      newSprint.name
-    );
-    return newSprint;
-  };
-
-  const updateSprint = (sprintId: string, updates: Partial<Sprint>) => {
-    const existing = sprints.find(s => s.id === sprintId);
-    setSprints(prev => prev.map(s => (s.id === sprintId ? { ...s, ...updates } : s)));
-    if (existing && updates.name && updates.name !== existing.name) {
-      // Update sprint name references on tasks in the same project
-      const targetProj = projects.find(p => p.id === existing.projectId);
-      if (targetProj) {
-        targetProj.tasks
-          .filter(t => (t.sprint || '').trim() === existing.name.trim())
-          .forEach(t => {
-            updateTask(targetProj.id, t.id, { sprint: updates.name }).catch(() => {});
-          });
-      }
-    }
-  };
-
-  const deleteSprint = (sprintId: string) => {
-    const existing = sprints.find(s => s.id === sprintId);
-    setSprints(prev => prev.filter(s => s.id !== sprintId));
-    if (existing) {
-      const targetProj = projects.find(p => p.id === existing.projectId);
-      if (targetProj) {
-        targetProj.tasks
-          .filter(t => (t.sprint || '').trim() === existing.name.trim())
-          .forEach(t => {
-            updateTask(targetProj.id, t.id, { sprint: '' }).catch(() => {});
-          });
-      }
-    }
-  };
-
   return (
     <AppContext.Provider
       value={{
@@ -2775,12 +2871,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addTask,
         deleteTask,
         addTaskComment,
+        editTaskComment,
+        deleteTaskComment,
         reportTaskIssue,
         requestManagerApproval,
-        sprints,
-        createSprint,
-        updateSprint,
-        deleteSprint,
         selectedProjectId,
         setSelectedProjectId,
         selectedWorkItemKey,

@@ -39,6 +39,14 @@ export interface TeamMemberAssignment {
 export type TaskStatus = 'Planned' | 'In Progress' | 'In Review' | 'Completed' | 'Overdue';
 export type TaskType = 'Development' | 'Testing' | 'Optimization' | 'Documentation' | 'Support' | 'Training' | 'Deployment' | 'Infrastructure' | 'Design' | 'Analytics' | 'Security' | (string & {});
 
+export interface TaskCommentAttachment {
+  id: string;
+  name: string;
+  sizeLabel: string;
+  fileType?: string;
+  dataUrl?: string;
+}
+
 export interface TaskComment {
   id: string;
   userId: string;
@@ -47,7 +55,52 @@ export interface TaskComment {
   userAvatar: string;
   text: string;
   timestamp: string;
+  updatedAt?: string;
   likes?: number;
+  attachments?: TaskCommentAttachment[];
+}
+
+export interface WorkItemLink {
+  id: string;
+  linkType: 'Parent Feature' | 'Child Task' | 'Related Task' | 'Related Bug' | 'Duplicate' | 'Blocked By';
+  targetId: string;
+  targetProjectId?: string;
+  targetTitle: string;
+  targetType?: 'Story' | 'Task' | 'Bug' | 'Feature';
+  targetStatus?: string;
+}
+
+export interface WorkItemTestCase {
+  id: string;
+  title: string;
+  steps?: string;
+  expectedResult?: string;
+  status: 'Not Run' | 'Passed' | 'Failed' | 'Blocked';
+  executedBy?: string;
+  executedAt?: string;
+}
+
+export interface WorkItemAttachment {
+  id: string;
+  name: string;
+  fileType: string;
+  sizeLabel: string;
+  uploadedBy: string;
+  uploadedAt: string;
+  dataUrl?: string;
+  isReferenceImage?: boolean;
+}
+
+export interface WorkItemHistoryEntry {
+  id: string;
+  field: string;
+  oldValue?: string;
+  newValue?: string;
+  action: string;
+  userId: string;
+  userName: string;
+  userRole?: string;
+  timestamp: string;
 }
 
 export interface Subtask {
@@ -78,6 +131,7 @@ export interface Task {
   loggedHours: number;
   labels: string[];
   acceptanceCriteria?: string[];
+  acceptanceCriteriaChecks?: boolean[];
   subtasks?: Subtask[];
   comments?: TaskComment[];
   isJiraIssue?: boolean;
@@ -88,20 +142,11 @@ export interface Task {
   reporterName?: string;
   updatedAt?: string;
   sourceTaskId?: string;
-}
-
-export type SprintStatus = 'Planning' | 'Active' | 'Completed';
-
-export interface Sprint {
-  id: string;
-  projectId: string;
-  name: string;
-  goal: string;
-  startDate: string;
-  endDate: string;
-  status: SprintStatus;
-  capacityPoints?: number;
-  createdAt?: string;
+  workItemLinks?: WorkItemLink[];
+  testCases?: WorkItemTestCase[];
+  attachments?: WorkItemAttachment[];
+  history?: WorkItemHistoryEntry[];
+  referenceImageUrl?: string;
 }
 
 export interface Milestone {

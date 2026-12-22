@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp, GlobalSearchResults } from '../context/AppContext';
 import { AppNotification, NotificationPriority } from '../types';
+import { canUserAccessProject } from '../utils/projectAccess';
 import {
   Search,
   Bell,
@@ -17,7 +18,8 @@ import {
   Flag,
   Building2,
   Users,
-  X
+  X,
+  HelpCircle
 } from 'lucide-react';
 
 interface TopbarProps {
@@ -61,6 +63,9 @@ export const Topbar: React.FC<TopbarProps> = ({
 }) => {
   const {
     currentUser,
+    projects,
+    selectedProjectId,
+    setSelectedProjectId,
     logout,
     searchGlobal,
     notifications,
@@ -73,8 +78,13 @@ export const Topbar: React.FC<TopbarProps> = ({
     deleteNotification
   } = useApp();
   const isManager = currentUser?.role === 'PROJECT_MANAGER';
+  const accessibleProjects = React.useMemo(
+    () => projects.filter(p => canUserAccessProject(p, currentUser)),
+    [projects, currentUser]
+  );
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [managerNotifTab, setManagerNotifTab] = useState<'all' | 'unread' | 'read'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -89,6 +99,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   const notificationRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLDivElement>(null);
+  const helpRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -101,6 +112,9 @@ export const Topbar: React.FC<TopbarProps> = ({
       }
       if (searchRef.current && !searchRef.current.contains(target)) {
         setSearchOpen(false);
+      }
+      if (helpRef.current && !helpRef.current.contains(target)) {
+        setHelpOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -156,17 +170,39 @@ export const Topbar: React.FC<TopbarProps> = ({
 
   return (
     <header className="h-12 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3 sticky top-0 z-30 shrink-0">
-      {/* Left zone: Mobile toggle & Search bar */}
-      <div className="flex items-center gap-3 flex-1 max-w-2xl">
+      {/* Left zone: Mobile toggle, Project selector & Search bar */}
+      <div className="flex items-center gap-3 flex-1 max-w-3xl min-w-0">
         <button
           onClick={onToggleSidebar}
-          className="text-slate-600 hover:text-slate-900 p-1.5 rounded-lg hover:bg-slate-100 transition"
+          className="text-slate-600 hover:text-slate-900 p-1.5 rounded-lg hover:bg-slate-100 transition shrink-0"
           aria-label="Toggle navigation"
         >
           <Menu className="w-4 h-4" />
         </button>
 
-        <div className="relative w-full max-w-md" ref={searchRef}>
+        {accessibleProjects.length > 0 && (
+          <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+            <span className="text-[11px] font-medium text-slate-500">Project:</span>
+            <select
+              aria-label="Active project selector"
+              value={
+                selectedProjectId && accessibleProjects.some(p => p.id === selectedProjectId)
+                  ? selectedProjectId
+                  : accessibleProjects[0]?.id || ''
+              }
+              onChange={e => setSelectedProjectId(e.target.value || null)}
+              className="px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 max-w-[200px] focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+            >
+              {accessibleProjects.map(p => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <div className="relative w-full max-w-md min-w-0" ref={searchRef}>
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
           <input
             type="text"
@@ -763,12 +799,63 @@ export const Topbar: React.FC<TopbarProps> = ({
           )}
         </div>
 
+        {/* Help button */}
+        <div className="relative" ref={helpRef}>
+          <button
+            type="button"
+            onClick={() => {
+              setHelpOpen(!helpOpen);
+              setNotificationOpen(false);
+              setProfileDropdownOpen(false);
+            }}
+            title="Help & Portal Guide"
+            aria-label="Help"
+            className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-full transition"
+          >
+            <HelpCircle className="w-4 h-4" />
+          </button>
+
+          {helpOpen && (
+            <div className="absolute right-0 mt-2 w-72 bg-white rounded-xl shadow-xl border border-slate-200 p-3.5 z-50 space-y-2">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <span className="text-xs font-bold text-slate-900">KAN DevOps Help</span>
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen(false)}
+                  className="text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                Switch projects from the top Project selector, inspect stories/tasks/bugs in Work Item Details, or track workflow status across New, Active, Resolved, and Closed.
+              </p>
+              <div className="pt-1 flex items-center justify-between text-[11px]">
+                <span className="text-slate-400">Signed in as {currentUser?.role}</span>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHelpOpen(false);
+                      onNavigate('product_backlog');
+                    }}
+                    className="font-semibold text-blue-600 hover:underline"
+                  >
+                    Open Backlog
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Settings button */}
         <button
           type="button"
           onClick={() => {
             setNotificationOpen(false);
             setProfileDropdownOpen(false);
+            setHelpOpen(false);
             if (onNavigate) onNavigate('settings');
           }}
           title="Settings"
